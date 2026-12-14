@@ -46,6 +46,17 @@ int main(void)
         CHECK("second hop no measurement", n && hb3_decode(f, n, t, sizeof t, &in) > 0 &&
               in.rxt.n == 1 && in.rxt.idx[0] == 0 && !memcmp(partial, in.rxt.t[0], 4));
     }
+    {
+        const char *first = "N0CALL>APLRG1,N0ONE*,WIDE2-1:>ok";
+        const char *next = "N0CALL>APLRG1,N0ONE,N0TWO*:>ok";
+        hb3_rxt_t old = {1, {0}, {{50, 93, 127, 10}}};
+        n = hb3_encode(first, strlen(first), &old, f, sizeof f, NULL);
+        r = hb3_relay_to(f, n, next, strlen(next), "N0TWO", tup, o, sizeof o);
+        CHECK("a single moving star preserves earlier measurements",
+              r && hb3_decode(o, r, t, sizeof t, &in) > 0 && !strcmp(t, next) &&
+              in.rxt.n == 2 && in.rxt.idx[0] == 0 && in.rxt.idx[1] == 1 &&
+              !memcmp(in.rxt.t[0], old.t[0], 4) && !memcmp(in.rxt.t[1], tup, 4));
+    }
     /* 1. an earlier tuple whose element lands at the eighth place or later of the new path: it is left out (the mask has seven bits), the frame still decodes */
     { const char *packet = "K0TEST-7>APLRG1,WIDE1-1,WIDE2-2:hello world";
       r = hb3_encode(packet, strlen(packet), NULL, o, sizeof o, NULL);

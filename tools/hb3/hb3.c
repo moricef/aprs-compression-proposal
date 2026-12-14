@@ -546,6 +546,16 @@ int hb3_decode(const uint8_t *fr, size_t n, char *tnc2, size_t cap, hb3_info_t *
     return decode_impl(fr, n, tnc2, cap, info, 0);
 }
 
+/* A used element can lose its trailing star when the next hop is marked.
+ * Compare identities only among elements preceding the relay's own one. */
+static int same_hop(const char *old_name, const char *new_name)
+{
+    size_t n = strlen(old_name);
+    if (!strcmp(old_name, new_name)) return 1;
+    return n && old_name[n - 1] == '*' && strlen(new_name) == n - 1 &&
+           !memcmp(old_name, new_name, n - 1);
+}
+
 /* The relay, once the new path is known. fr is the received frame (accepted by hb3_decode: in is its info, t its text parsed); t2 is the same packet with the
  * relay's path: only the path may differ. Copies the source and the destination exactly as received, the position block and the content byte for byte, keeps the
  * tuples of the earlier hops (each moves with its path element), and appends the relay's tuple at the element ownCall* of the new path. */
@@ -577,8 +587,8 @@ static size_t relay_core(const uint8_t *fr, size_t n, const hb3_info_t *in, cons
     if (in->has_rxt) for (q = 0; q < in->rxt.n; q++) {                      /* the earlier tuples, each with its path element */
         int oj = in->rxt.idx[q], m, pos, x;
         if (oj >= relay_idx || oj >= t->np) return 0;                       /* a tuple on the relay's own element or a later one: not relayed (spec 12, Relay, step 3) */
-        if (oj < np && !strcmp(t2->path[oj], t->path[oj])) m = oj;
-        else { for (m = 0; m < relay_idx; m++) if (!strcmp(t2->path[m], t->path[oj])) break; if (m == relay_idx) continue; }   /* the element is gone: its tuple goes with it */
+        if (oj < np && same_hop(t->path[oj], t2->path[oj])) m = oj;
+        else { for (m = 0; m < relay_idx; m++) if (same_hop(t->path[oj], t2->path[m])) break; if (m == relay_idx) continue; }   /* the element is gone: its tuple goes with it */
         if (m > 6) continue;                                                /* the mask has bits 0 to 6 only: a tuple whose element moved to the eighth place or later cannot be carried */
         pos = rx.n; while (pos > 0 && rx.idx[pos - 1] > m) pos--;
         if (pos > 0 && rx.idx[pos - 1] == m) continue;
