@@ -11,7 +11,7 @@ size_t hbc_payload_encode(const uint8_t *text, size_t tl, uint8_t *out, size_t c
 int    hbc_payload_check(const uint8_t *pay, size_t n, size_t L, uint8_t *text);
 
 #define MODEL_VERSION 0                     /* model version 0: the two PPM tables above (the destination list is not versioned: fixed, append-only codes) */
-#define VBYTE(has_cap) ((uint8_t)(((has_cap) ? 0x80 : 0) | MODEL_VERSION))   /* 3.0.0-dev.1 (proposal): V = c ss mmmmm, c = four capability bytes follow V, ss two spare bits (0), mmmmm the model version */
+#define VBYTE(has_cap) ((uint8_t)(((has_cap) ? 0x80 : 0) | MODEL_VERSION))   /* 3.0.0-dev.2 (proposal): V = c ss mmmmm, c = four capability bytes follow V, ss two spare bits (0), mmmmm the model version */
 #define MAX_LIST 126                        /* destination codes 0 to 125; 126 is reserved and 127 is the escape */
 static char list[MAX_LIST][12]; static int nlist = 0;
 
@@ -69,9 +69,7 @@ static int match_wide(const char *e, int *n, int *N, int *star)
     return *p == 0;
 }
 
-/* A path element shaped like a WIDE alias (WIDE, digits, optional - and digits, optional *) has to follow the APRS rule: n 1 to 7, N 1 to n.
- * One that does not (WIDE1-2, WIDE2-3, WIDE8-1) is not carried by LACF, and a relay does not repeat it on RF (spec 11, "Non-compliant WIDE paths").
- * Returns 1 for anything else, including an ordinary name that merely starts with WIDE. */
+/* Out-of-range WIDE aliases require a literal element, even if they look like callsigns. */
 static int wide_compliant(const char *e)
 {
     const char *p = e; int n = 0, N = 0, nd = 0, Nd = 0, dash = 0;
@@ -108,7 +106,7 @@ static int enc_element(const char *e, uint8_t *out, size_t cap, size_t *w)
 {
     int n, N, star, ssid; char call[8]; size_t len = strlen(e);
     if (match_wide(e, &n, &N, &star)) { if (cap < 1) return 0; out[0] = (uint8_t)((star ? 0x40 : 0) | n << 3 | N); *w = 1; return 1; }
-    if (match_call(e, call, &ssid, &star)) {
+    if (wide_compliant(e) && match_call(e, call, &ssid, &star)) {
         uint32_t v = 0; size_t k, need = 5 + (ssid > 30 ? 1 : 0);
         if (cap < need) return 0;
         for (k = 0; k < 6; k++) { char c = k < strlen(call) ? call[k] : ' '; v = v * 40 + (uint32_t)(strchr(B40, c) - B40); }
@@ -297,22 +295,29 @@ static int pos_decode(const uint8_t *b, size_t size, size_t *i, char *prefix, si
 /* ---- TNC2 parsing ---- */
 typedef struct { char src[40]; char dest[40]; char path[15][40]; int np; const char *info; size_t ilen; } tnc_t;
 
+static int valid_path_element(const char *s)
+{
+    const char *star = strchr(s, '*');
+    return !star || (star != s && !star[1]);
+}
+
 static int tnc_parse(const char *s, size_t len, tnc_t *t)
 {
     const char *gt = memchr(s, '>', len), *colon, *p, *end;
     if (!gt || gt == s || gt - s >= 40 || memchr(s, ':', (size_t)(gt - s))) return 0;      /* a ':' in the source would split the packet in the wrong place */
     colon = memchr(gt, ':', len - (size_t)(gt - s));
-    if (!colon) return 0;
+    if (!colon || memchr(s, 0, len) || memchr(s, '*', (size_t)(gt - s))) return 0;
     memcpy(t->src, s, (size_t)(gt - s)); t->src[gt - s] = 0;
     p = gt + 1; end = colon; t->np = 0;
     {   const char *c = memchr(p, ',', (size_t)(end - p)); const char *dend = c ? c : end;
-        if (dend == p || dend - p >= 40) return 0;
+        if (dend == p || dend - p >= 40 || memchr(p, '*', (size_t)(dend - p))) return 0;
         memcpy(t->dest, p, (size_t)(dend - p)); t->dest[dend - p] = 0;
         p = c ? c + 1 : end;
         while (c && p <= end) {
             const char *n = memchr(p, ',', (size_t)(end - p)); const char *eend = n ? n : end;
             if (eend == p || eend - p >= 40 || t->np >= 15) return 0;
-            memcpy(t->path[t->np], p, (size_t)(eend - p)); t->path[t->np][eend - p] = 0; t->np++;
+            memcpy(t->path[t->np], p, (size_t)(eend - p)); t->path[t->np][eend - p] = 0;
+            t->np++;
             if (!n) break;
             p = n + 1;
         }
@@ -322,13 +327,14 @@ static int tnc_parse(const char *s, size_t len, tnc_t *t)
 }
 
 #define CAPLEN 4                            /* capability bytes after V when V bit 7 is set */
-/* The CRC of the proposal 3.0.0-dev.1 is taken over the bytes as sent, so a relay that does not hold the model can check it: the header kind bits (header & 7), V, the capability
+/* The CRC of the proposal 3.0.0-dev.2 is taken over the bytes as sent, so a relay that does not hold the model can check it: 3C FF 03, the header kind bits (header & 7), V, the capability
  * bytes, the source and destination bytes (everything between the header and the path), the position block, L (LACF content only), and the payload or the plain text. The path and
  * the RXT block are not covered (relays change them), and the CRC field itself is left out. */
 static uint16_t crc_wire(uint8_t hdr, uint8_t V, const uint8_t *capb, const uint8_t *srcdest, size_t sdn, const uint8_t *pos, size_t pn, int has_L, uint8_t L, const uint8_t *body, size_t bn)
 {
     uint8_t buf[700]; size_t w = 0;
-    if (2 + CAPLEN + sdn + pn + 1 + bn > sizeof buf) return 0;
+    if (5 + CAPLEN + sdn + pn + 1 + bn > sizeof buf) return 0;
+    buf[w++] = 0x3C; buf[w++] = 0xFF; buf[w++] = 0x03;
     buf[w++] = hdr & 0x07; buf[w++] = V;
     if (capb) { memcpy(buf + w, capb, CAPLEN); w += CAPLEN; }
     memcpy(buf + w, srcdest, sdn); w += sdn;
@@ -336,6 +342,16 @@ static uint16_t crc_wire(uint8_t hdr, uint8_t V, const uint8_t *capb, const uint
     if (has_L) buf[w++] = L;
     memcpy(buf + w, body, bn); w += bn;
     return hb3_crc16(buf, w);
+}
+
+enum hb3_measurement hb3_rxt_state(const uint8_t tuple[4], unsigned field)
+{
+    if (field >= 4) return HB3_INVALID;
+    if (!tuple) return HB3_ABSENT;
+    unsigned value = tuple[field];
+    if (value >= 128) return HB3_INVALID;
+    if (value == 93 || (field == 1 && value == 89)) return HB3_UNMEASURED;
+    return value >= 90 ? HB3_UNKNOWN : HB3_MEASURED;
 }
 
 static size_t rxt_bytes(const hb3_rxt_t *r, uint8_t *out)
@@ -347,10 +363,8 @@ static size_t rxt_bytes(const hb3_rxt_t *r, uint8_t *out)
 
 int hb3_path_ok(const char *tnc2, size_t len)
 {
-    tnc_t t; int k;
-    if (len > 600 || !tnc_parse(tnc2, len, &t)) return 1;                   /* other problems are for hb3_encode to report */
-    for (k = 0; k < t.np; k++) if (!wide_compliant(t.path[k])) return 0;
-    return 1;
+    tnc_t t;
+    return len <= 600 && tnc_parse(tnc2, len, &t);
 }
 
 size_t hb3_encode_cap(const char *tnc2, size_t len, const hb3_rxt_t *rxt, const uint8_t *capb, uint8_t *out, size_t cap, hb3_info_t *info)
@@ -358,7 +372,12 @@ size_t hb3_encode_cap(const char *tnc2, size_t len, const hb3_rxt_t *rxt, const 
     tnc_t t; uint8_t front[300], posblk[32], content[300], pay[300]; char comment[300]; char back[600]; hb3_info_t bi;
     size_t w = 0, fw, fwsd, pw = 0, cw, n, clen = 0, L, k, wr, crcpos, bn; int kind = 2, cc = 1; const uint8_t *textp, *bodyp; uint8_t V = VBYTE(capb != NULL), hdr;
     if (len > 600 || !tnc_parse(tnc2, len, &t) || t.ilen > 255) return 0;     /* the limits are on the frame (255) and the information field (255), not on the plain text */
-    { int k0; for (k0 = 0; k0 < t.np; k0++) if (!wide_compliant(t.path[k0])) return 0; }   /* a non-compliant WIDE path is dropped, not sent in any form */
+    if (rxt) {
+        if (rxt->n < 0 || rxt->n > HB3_MAX_TUPLES) return 0;
+        for (int j = 0; j < rxt->n; j++) {
+            if (rxt->idx[j] >= t.np || rxt->idx[j] > 6 || (j && rxt->idx[j-1] >= rxt->idx[j])) return 0;
+        }
+    }
     /* kind: position block if the information field has one and round-trips */
     pw = pos_encode(t.info, t.ilen, posblk, comment, &clen);
     if (pw) {                                                           /* the block must give back the information field exactly, or kind 2 carries it */
@@ -403,7 +422,7 @@ size_t hb3_encode_cap(const char *tnc2, size_t len, const hb3_rxt_t *rxt, const 
       content[crcpos] = (uint8_t)(crc & 0xFF); content[crcpos + 1] = (uint8_t)(crc >> 8); }
     for (k = 0; k < (size_t)t.np; k++) { if (!enc_element(t.path[k], front + fw, sizeof front - fw, &wr)) return 0; fw += wr; }
     w = 0;
-    if (fw + (kind == 3 ? pw : 0) + cw + (rxt ? (size_t)rxt->n * 4 + 1 : 0) > cap) return 0;
+    if (fw + (kind == 3 ? pw : 0) + cw + (rxt && rxt->n ? (size_t)rxt->n * 4 + 1 : 0) > cap) return 0;
     memcpy(out, front, fw); w = fw;
     if (kind == 3) { memcpy(out + w, posblk, pw); w += pw; }
     memcpy(out + w, content, cw); w += cw;
@@ -420,8 +439,8 @@ size_t hb3_encode(const char *tnc2, size_t len, const hb3_rxt_t *rxt, uint8_t *o
     return hb3_encode_cap(tnc2, len, rxt, NULL, out, cap, info);
 }
 
-/* structural = 1: the checks that need no model (the front, the position block, V, the RXT block); the content is not decoded and the destination code may be unassigned.
- * The returned text then holds only "src>dest,path:" (spec 11, "Relay without the model"). */
+/* structural = 1: the checks that need no model (the front, the position block, V, the RXT block); check known models even for an unassigned destination.
+ * The returned text then holds only "src>dest,path:" (spec 12, "Relay without the model"). */
 static int decode_impl(const uint8_t *fr, size_t n, char *tnc2, size_t cap, hb3_info_t *info, int structural)
 {
     uint8_t hdr; int kind, npath, k, have_rxt = 0; size_t i = 4, cs, end = n, rxt_start, front_len, path_start;
@@ -433,12 +452,13 @@ static int decode_impl(const uint8_t *fr, size_t n, char *tnc2, size_t cap, hb3_
     if (hdr & 0x04) return HB3_ERR_RESERVED;                                 /* kinds 0 and 1 are plain content, 2 and 3 LACF content; kinds 1 and 3 have a position block */
     if (!dec_element(fr, n, &i, src, sizeof src)) return HB3_ERR_FRONT;
     if (i >= n) return HB3_ERR_FRONT;
-    { uint8_t code = fr[i] & 0x7F;                                  /* bit 7 (c) is reserved and ignored */
+    { uint8_t code = fr[i] & 0x7F;                                  /* bit 7 (r) is reserved and ignored */
       if (code == 126) return HB3_ERR_CODE_RESERVED;
       if (code == 127) { i++; if (!dec_element(fr, n, &i, dest, sizeof dest)) return HB3_ERR_FRONT; }
       else { if (code >= nlist) { if (!structural) return HB3_ERR_FRONT; strcpy(dest, "?"); } else strcpy(dest, list[code]); i++; } }
+    if (strchr(src, '*') || strchr(dest, '*')) return HB3_ERR_FRONT;
     path_start = i;
-    for (k = 0; k < npath; k++) if (!dec_element(fr, n, &i, path[k], sizeof path[k]) || !wide_compliant(path[k])) return HB3_ERR_FRONT;
+    for (k = 0; k < npath; k++) if (!dec_element(fr, n, &i, path[k], sizeof path[k])) return HB3_ERR_FRONT;
     front_len = i;
     if (kind & 1) { if (!pos_decode(fr, n, &i, prefix, sizeof prefix, &alt)) return HB3_ERR_POSITION; }
     cs = i;
@@ -484,11 +504,12 @@ static int decode_impl(const uint8_t *fr, size_t n, char *tnc2, size_t cap, hb3_
             if (alt.present) strcat(infof, alt.text);
             { size_t cur = strlen(infof); memcpy(infof + cur, comment + off, tl - off); infof[cur + tl - off] = 0; }
         }
-        if (structural) infof[0] = 0;                                      /* the front only: the information field is not given */
+        /* The common length check below also applies to plain content. */
         if (info) { info->cc = 1; info->payload_len = 0; }
-    } else if (structural) {                                               /* LACF content without the model: the two rules that need only L and the payload length */
+    } else if (structural && ver != MODEL_VERSION) {                                               /* LACF content without the model: the two rules that need only L and the payload length */
         if (4 + bn >= 3 + L) return HB3_ERR_SIZE;
         if (kind == 3 && alt.present && alt.offset > L) return HB3_ERR_POSITION;
+        if (kind == 3 && strlen(prefix) + L + (alt.present ? strlen(alt.text) : 0) > 255) return HB3_ERR_SIZE;
         infof[0] = 0;
     } else {
         size_t pn = bn; int ok;
@@ -509,6 +530,8 @@ static int decode_impl(const uint8_t *fr, size_t n, char *tnc2, size_t cap, hb3_
         }
         if (info) { info->cc = 0; info->payload_len = pn; }
     }
+    if (strlen(infof) > 255) return HB3_ERR_SIZE;
+    if (structural) infof[0] = 0;
     { size_t w; int q;
       w = (size_t)snprintf(tnc2, cap, "%s>%s", src, dest);
       for (q = 0; q < npath && w < cap; q++) w += (size_t)snprintf(tnc2 + w, cap - w, ",%s", path[q]);   /* cap - w must not wrap: stop as soon as the text no longer fits */
@@ -530,14 +553,16 @@ static size_t relay_core(const uint8_t *fr, size_t n, const hb3_info_t *in, cons
 {
     size_t i = 4, cs, end = n, w = 0, wr, pb = 0, from, fw = 4, base; int k, q, relay_idx = -1, own, np = t2->np; uint8_t hdr = fr[3]; char own_el[48]; hb3_rxt_t rx;
     uint8_t front[300];
+    if (!relay_call[0] || strpbrk(relay_call, "*,:>")) return 0;
+    for (k = 0; k < t->np; k++) if (!valid_path_element(t->path[k])) return 0;
     snprintf(own_el, sizeof own_el, "%s*", relay_call);
     for (k = 0; k < np; k++) {
-        if (!wide_compliant(t2->path[k])) return 0;                         /* a non-compliant WIDE path is not sent in any form, whoever chose it */
+        if (!valid_path_element(t2->path[k])) return 0;
         if (!strcmp(t2->path[k], own_el)) { if (relay_idx >= 0) return 0; relay_idx = k; }   /* our call used twice: the frame has already been through this relay, and a digipeater does not repeat what it repeated */
     }
     if (relay_idx < 0) return 0;
-    own = relay_idx <= 6;
-    if (own) for (q = 0; q < 4; q++) if (tuple[q] >= 0x80) return 0;        /* a tuple byte of 0x80 or more would look like the mask marker: the frame would be dropped by every receiver */                                                   /* mask bits 0 to 6 only: an eighth element or later relays without its own tuple */
+    own = tuple != NULL && relay_idx <= 6;
+    if (tuple) for (q = 0; q < 4; q++) if (tuple[q] >= 0x80) return 0;        /* a tuple byte of 0x80 or more would look like the mask marker: the frame would be dropped by every receiver */                                                   /* mask bits 0 to 6 only: an eighth element or later relays without its own tuple */
     /* locate the parts to copy: re-walk the received front */
     { char e[40]; size_t j = 4;
       if (!dec_element(fr, n, &j, e, sizeof e)) return 0;
@@ -551,7 +576,7 @@ static size_t relay_core(const uint8_t *fr, size_t n, const hb3_info_t *in, cons
     memset(&rx, 0, sizeof rx);
     if (in->has_rxt) for (q = 0; q < in->rxt.n; q++) {                      /* the earlier tuples, each with its path element */
         int oj = in->rxt.idx[q], m, pos, x;
-        if (oj >= relay_idx || oj >= t->np) return 0;                       /* a tuple on the relay's own element or a later one: not relayed (spec 11, Relay, step 3) */
+        if (oj >= relay_idx || oj >= t->np) return 0;                       /* a tuple on the relay's own element or a later one: not relayed (spec 12, Relay, step 3) */
         if (oj < np && !strcmp(t2->path[oj], t->path[oj])) m = oj;
         else { for (m = 0; m < relay_idx; m++) if (!strcmp(t2->path[m], t->path[oj])) break; if (m == relay_idx) continue; }   /* the element is gone: its tuple goes with it */
         if (m > 6) continue;                                                /* the mask has bits 0 to 6 only: a tuple whose element moved to the eighth place or later cannot be carried */
@@ -564,7 +589,7 @@ static size_t relay_core(const uint8_t *fr, size_t n, const hb3_info_t *in, cons
     /* new front */
     front[0] = 0x3C; front[1] = 0xFF; front[2] = 0x03;
     if (in->path_start < 4 || in->path_start - 4 > sizeof front - 4) return 0;
-    memcpy(front + fw, fr + 4, in->path_start - 4); fw += in->path_start - 4;   /* source and destination exactly as received (spec 11, Relay step 1) */
+    memcpy(front + fw, fr + 4, in->path_start - 4); fw += in->path_start - 4;   /* source and destination exactly as received (spec 12, Relay step 1) */
     for (k = 0; k < np; k++) { if (!enc_element(t2->path[k], front + fw, sizeof front - fw, &wr)) return 0; fw += wr; }
     /* size: a LoRa frame holds 255 bytes. A frame that would be longer with the relay's own tuple goes out without it (the earlier tuples stay); if it is too long even then, it is not relayed */
     base = fw + (end - from);
@@ -611,7 +636,7 @@ static size_t relay_wide(const uint8_t *fr, size_t n, const char *relay_call, co
     return relay_core(fr, n, &in, &t, &t2, relay_call, tuple, out, cap);
 }
 
-/* The front of a frame, whatever its model: the structural checks and the CRC (over the bytes as sent), no content decode. text gets "src>dest,path:" (the destination is "?" when its code
+/* The front of a frame, whatever its model: the structural checks and the CRC (over the bytes as sent), decode when possible. text gets "src>dest,path:" (the destination is "?" when its code
  * is not assigned in this list); a digipeater that does not hold the frame's model can apply its own path rule to it. Returns the text length, or a negative HB3_ERR_*. */
 int hb3_decode_front(const uint8_t *fr, size_t n, char *text, size_t cap, hb3_info_t *info)
 {
@@ -633,25 +658,33 @@ size_t hb3_relay(const uint8_t *fr, size_t n, const char *relay_call, const uint
     return relay_wide(fr, n, relay_call, tuple, out, cap, 0);
 }
 
-/* "Relay without the model" (spec 12, Relay step 8): every structural check and the CRC (which is over the bytes as sent), no content decode, so a frame whose model or destination code the relay does not hold is forwarded. */
+/* "Relay without the model" (spec 12, Relay step 8): every structural check and the CRC (which is over the bytes as sent), decode when possible, so a frame whose model or destination code the relay does not hold is forwarded. */
 size_t hb3_relay_passthrough(const uint8_t *fr, size_t n, const char *relay_call, const uint8_t tuple[4], uint8_t *out, size_t cap)
 {
     return relay_wide(fr, n, relay_call, tuple, out, cap, 1);
 }
 
-/* The capability bytes (spec 12): role 3 | model decoded 5 (0 = plain only, else the newest model plus one) | SF 3 | BW 2 | CR 2 | power 6 | preset 5 | spare 6, 32 bits, most significant byte first. power = dBm (0 unknown, 1 to 63). */
-static const int cap_bits[7] = { 3, 5, 3, 2, 2, 6, 5 };
+/* dev.2 capability word. Accept future advisory values on receive only. */
+static const int cap_bits[7] = { 3, 6, 3, 2, 2, 7, 5 };
 int hb3_cap_pack(const int f[7], uint8_t out[4])
 {
-    uint32_t v = 0; int i;
-    for (i = 0; i < 7; i++) { if (f[i] < 0 || f[i] >= (1 << cap_bits[i])) return 0; v = (v << cap_bits[i]) | (uint32_t)f[i]; }
-    v <<= 6;                                                                /* six spare bits, sent as 0 */
-    out[0] = (uint8_t)(v >> 24); out[1] = (uint8_t)(v >> 16); out[2] = (uint8_t)(v >> 8); out[3] = (uint8_t)v;
+    uint32_t v = 0;
+    if ((f[0] != 0 && f[0] != 1 && f[0] != 2 && f[0] != 5) ||
+        f[1] > HB3_PLAIN_ONLY || f[5] < HB3_POWER_UNKNOWN || f[5] > 63 || f[6] > 3) return 0;
+    for (int i = 0; i < 7; i++) {
+        int value = f[i] + (i == 5 ? 64 : 0);
+        if (value < 0 || value >= (1 << cap_bits[i])) return 0;
+        v = (v << cap_bits[i]) | (uint32_t)value;
+    }
+    v <<= 4;
+    for (int i = 3; i >= 0; i--) { out[i] = (uint8_t)v; v >>= 8; }
     return 1;
 }
+
 void hb3_cap_parse(const uint8_t b[4], int f[7])
 {
-    uint32_t v = (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]; int i;
-    v >>= 6;
-    for (i = 6; i >= 0; i--) { f[i] = (int)(v & ((1u << cap_bits[i]) - 1)); v >>= cap_bits[i]; }
+    uint32_t v = (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
+    v >>= 4;
+    for (int i = 6; i >= 0; i--) { f[i] = (int)(v & ((1u << cap_bits[i]) - 1)); v >>= cap_bits[i]; }
+    f[5] -= 64;
 }

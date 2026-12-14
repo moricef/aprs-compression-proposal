@@ -1,4 +1,4 @@
-"""Checks of the proposal 3.0.0-dev.1 (spec 12, frame type 3C FF 03) on the Python reference. Run from the repository root:  python3 tools/hb3/hb3_py/test_hb3.py"""
+"""Checks of the proposal 3.0.0-dev.2 (spec 12, frame type 3C FF 03) on the Python reference. Run from the repository root:  python3 tools/hb3/hb3_py/test_hb3.py"""
 import os, random, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hb3 as H
@@ -12,6 +12,18 @@ cs = lambda f: H._parse(f)['cstart']
 ok('frame type byte is 03 (the 2.0.0 type 02 frame is not read by this codec)', fr[:3] == b'\x3c\xff\x03' and H.decode(b'\x3c\xff\x02' + fr[3:]) == 'not_native')
 ok('V of a normal frame is 0x00 (model 0, no capability)', fr[cs(fr)] == 0x00)
 ok('example frame is 35 bytes and decodes', len(fr) == 35 and H.decode(fr) == PKT)
+ok('literal WIDE and prefix CRC', H.encode(b'N0CALL>APLRG1,WIDE1-2:>ok') ==
+   bytes.fromhex('3cff0310805994a62c00c757494445312d320005163e6f6b'))
+ok('exact capability bits', H.pack_capability(5, 31, 7, 1, 0, -9, 3).hex() == 'aff46e30')
+partial = bytes([89, 89, 93, 127])
+ok('RXT measurement states', H.rxt_state(None, 0) == 'absent' and
+   [H.rxt_state(partial, i) for i in range(4)] == ['measured', 'unmeasured', 'unmeasured', 'unknown'])
+second = H.relay(H.relay(fr, tuple_bytes=partial), 'N0RLY-2', None)
+ok('second relay adds no tuple if unmeasured', H._parse(second)['tuples'] == [(0, partial)])
+ok('ambiguous path travels literally but stops here', all(
+    H.decode(H.encode(p)) == p and H.relay(H.encode(p)) is None
+    for p in (b'N0CALL>APLRG1,N0ABC**,WIDE1-1:>ok', b'N0CALL>APLRG1,WIDE2*2:>ok')))
+
 def fix_crc(frame, V=None):
     d = H._parse(frame); v, cap, L, crc, body = H._wire(d, frame); V = v if V is None else V
     c = H.crc_wire(d['header'], V, cap, frame[4:d['path_start']], frame[d['pos_start']:d['pos_end']], L, body)
@@ -24,8 +36,8 @@ ok('...and with a wrong CRC the CRC fails first', H.decode(bytes(fr[:cs(fr)]) + 
 d = H._parse(fr); dp = d['path_start'] - 1
 ok('destination byte is 0x00 for APLRG1', fr[dp] == 0x00)
 b = bytearray(fr); b[dp] |= 0x80
-ok('destination bit c is covered by the CRC (changed in flight: dropped)', H.decode(bytes(b)) == 'crc')
-ok('destination bit c set by the sender (CRC recomputed) is ignored', H.decode(fix_crc(bytes(b))) == PKT)
+ok('destination bit r is covered by the CRC (changed in flight: dropped)', H.decode(bytes(b)) == 'crc')
+ok('destination bit r set by the sender (CRC recomputed) is ignored', H.decode(fix_crc(bytes(b))) == PKT)
 b = bytearray(fr); b[dp] = 126
 ok('destination code 126 is dropped (reserved)', H.decode(bytes(b)) == 'reserved_dest_code')
 ok('destination code 100 (unassigned) is dropped', H.decode(fix_crc(bytes(bytearray(fr[:dp]) + bytes([100]) + fr[dp + 1:]))) == 'dest_code_unknown')
@@ -36,9 +48,10 @@ cap = H.pack_capability(5, 0, 7, 1, 0, 22, 2)
 fc = H.encode(PKT, cap=cap)
 ok('capability frame: V bit 7 set, +4 bytes, decodes', fc[cs(fc)] == 0x80 and len(fc) == len(fr) + 4 and H.decode(fc) == PKT)
 rng = random.Random(1)
-vals = [tuple(rng.randrange(1 << bits) for _, bits in H._CAP_FIELDS[:-1]) for _ in range(5000)]
-ok('capability bytes round trip (5,000 random combinations, 32 bits, spare bits 0)', all(H.parse_capability(H.pack_capability(*v)) == dict(zip(('role', 'model', 'sf', 'bw', 'cr', 'power', 'preset'), v), spare=0) for v in vals))
-ok('power is the dBm itself: 10, 12, 20, 22, 30, 33, 37, 40 dBm are exact', all(H.parse_capability(H.pack_capability(0, 0, 0, 0, 0, p, 0))['power'] == p for p in (10, 12, 20, 22, 30, 33, 37, 40, 63)))
+vals = [(rng.choice(tuple(H.ROLES)), rng.randrange(33), rng.randrange(8), rng.randrange(4),
+         rng.randrange(4), rng.randrange(-64, 64), rng.randrange(4)) for _ in range(5000)]
+ok('capability bytes round trip (5,000 random combinations, 32 bits, spare bits 0)', all(H.parse_capability(H.pack_capability(*v)) == dict(zip(('role', 'model', 'sf', 'bw', 'cr', 'power', 'frequency_id'), v), spare=0) for v in vals))
+ok('power round trips including unknown, negative and zero', all(H.parse_capability(H.pack_capability(0, 0, 0, 0, 0, p, 0))['power'] == p for p in range(-64, 64)))
 b = bytearray(fc); b[cs(fc) + 2] ^= 0x04
 ok('a damaged capability byte fails the CRC', H.decode(bytes(b)) == 'crc')
 ok('V bit c set with fewer than 4 bytes after V is dropped', H.decode(fc[:cs(fc) + 4]) != PKT)
@@ -59,7 +72,7 @@ t93 = H.relay(raw, 'N0RLY-1', bytes([93, 93, 45, 10]))
 ok('a tuple with 93 (not measured) in two fields is accepted', isinstance(H.decode(t93), bytes) and H._parse(t93)['tuples'][0][1] == bytes([93, 93, 45, 10]))
 ok('tuple values 90 to 127 are unknown and the frame is kept', isinstance(H.decode(H.relay(raw, 'N0RLY-1', bytes([91, 120, 45, 10]))), bytes))
 t80 = H.relay(raw, 'N0RLY-1', bytes([0x80, 20, 45, 10]))
-ok('a tuple byte of 0x80 or more is dropped', t80 is not None and H.decode(t80) == 'rxt_out_of_range')
+ok('a tuple byte of 0x80 or more is dropped', t80 is None)
 # relay without the model: the CRC is checked, the content is not decoded
 pk = [l.rstrip(b'\n') for l in open(os.path.join(ROOT, 'build', 'hb_packets.txt'), 'rb') if l.strip()]
 n = same = down = dmg = 0
@@ -85,14 +98,14 @@ ok('...and a station that holds model 1 decodes the relayed frame', isinstance(H
 H.KNOWN_MODELS = (0,)
 # the vector files
 def vec(name): return [l.split() for l in open(os.path.join(ROOT, 'test', name)) if l.strip() and not l.startswith('#')]
-v = vec('vectors_hb3_cap_v1.txt')
+v = vec('vectors_hb3_cap_v2.txt')
 ok('capability vectors (%d) agree' % len(v), all(H.encode(bytes.fromhex(p), cap=bytes.fromhex(c)) == bytes.fromhex(f) and H.decode(bytes.fromhex(f)) == bytes.fromhex(p) for f, p, c in v))
-v = vec('vectors_hb3_passthrough_v1.txt')
+v = vec('vectors_hb3_passthrough_v2.txt')
 def pt_ok(r, p, nn):
     r = bytes.fromhex(r); a = H.relay_passthrough(r); b = H.relay(r)
     return (a.hex() if a is not None else '-') == p and (b.hex() if b is not None else '-') == nn
 ok('pass-through vectors (%d) agree' % len(v), all(pt_ok(*x) for x in v))
-v = vec('vectors_hb3_reject_v1.txt')
+v = vec('vectors_hb3_reject_v2.txt')
 ok('rejection vectors (%d) are all dropped' % len(v), all(not isinstance(H.decode(bytes.fromhex(x[0])), bytes) for x in v))
 for n_, c, note in res: print('PASS' if c else 'FAIL', n_, note)
 print('%d/%d pass' % (sum(c for _, c, _ in res), len(res)))

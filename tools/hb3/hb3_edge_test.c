@@ -13,12 +13,46 @@ static size_t unhex(const char *h, uint8_t *f) { size_t n = 0; unsigned x; while
 int main(void)
 {
     uint8_t f[300], o[300], tup[4] = { 50, 20, 45, 10 }; char t[700]; size_t n, r; hb3_info_t in;
-    hb3_load_list("tools/hybrid/tables/tocall_set1.txt");
+    hb3_load_list("tools/hybrid/tables/tocall_dev2.txt");
 
+    {
+        const char *packet = "N0CALL>APLRG1,WIDE1-2:>ok";
+        const uint8_t literal[] = {0xc7,'W','I','D','E','1','-','2'};
+        n = hb3_encode(packet, strlen(packet), NULL, f, sizeof f, &in);
+        CHECK("literal WIDE and CRC", n == 24 && !memcmp(f + 10, literal, sizeof literal)
+              && f[19] == 0x05 && f[20] == 0x16);
+        CHECK("no forwarding via malformed alias", !hb3_relay(f, n, "N0RLY-1", tup, o, sizeof o));
+        int fields[7] = {5, 31, 7, 1, 0, -9, 3}, parsed[7];
+        const uint8_t expected[] = {0xaf, 0xf4, 0x6e, 0x30};
+        CHECK("exact capability bits", hb3_cap_pack(fields, f) && !memcmp(f, expected, 4));
+        for (int power = HB3_POWER_UNKNOWN; power <= 63; power++) {
+            fields[5] = power;
+            CHECK("power packed", hb3_cap_pack(fields, f));
+            hb3_cap_parse(f, parsed);
+            CHECK("power unpacked", !memcmp(fields, parsed, sizeof fields));
+        }
+        fields[1] = HB3_PLAIN_ONLY;
+        CHECK("plain only", hb3_cap_pack(fields, f));
+        fields[1]++;
+        CHECK("reserved model refused", !hb3_cap_pack(fields, f));
+        const uint8_t partial[] = {89, 89, 93, 127};
+        CHECK("RXT states", hb3_rxt_state(NULL, 0) == HB3_ABSENT &&
+              hb3_rxt_state(partial, 0) == HB3_MEASURED && hb3_rxt_state(partial, 1) == HB3_UNMEASURED &&
+              hb3_rxt_state(partial, 2) == HB3_UNMEASURED && hb3_rxt_state(partial, 3) == HB3_UNKNOWN);
+        packet = "N0CALL>APLRG1,WIDE1-1,WIDE2-1:>ok";
+        n = hb3_encode(packet, strlen(packet), NULL, f, sizeof f, NULL);
+        r = hb3_relay(f, n, "N0RLY-1", partial, o, sizeof o);
+        n = hb3_relay(o, r, "N0RLY-2", NULL, f, sizeof f);
+        CHECK("second hop no measurement", n && hb3_decode(f, n, t, sizeof t, &in) > 0 &&
+              in.rxt.n == 1 && in.rxt.idx[0] == 0 && !memcmp(partial, in.rxt.t[0], 4));
+    }
     /* 1. an earlier tuple whose element lands at the eighth place or later of the new path: it is left out (the mask has seven bits), the frame still decodes */
-    n = unhex("3cff032b874755da4c3aa159a392e8121003ef9998938a5c6b04d0580043492b8bb3efb93ded6dd7e191f0ea2de72e8b4775915a30c4735cd6a3aa32142d0a81", f);
+    { const char *packet = "K0TEST-7>APLRG1,WIDE1-1,WIDE2-2:hello world";
+      r = hb3_encode(packet, strlen(packet), NULL, o, sizeof o, NULL);
+      n = hb3_relay(o, r, "N0RLY-1", tup, f, sizeof f); }
     r = hb3_decode(f, n, t, sizeof t, &in);
     CHECK("edge 1: the vector decodes", r > 0 && in.has_rxt && in.rxt.n >= 1);
+    if (!r || fails) return 1;
     { char *c = strchr(t, ':'), *g = strchr(t, '>'); char src[50], dst[50], nt[900]; const char *cm = strchr(g, ',');
       memcpy(src, t, (size_t)(g - t)); src[g - t] = 0; memcpy(dst, g + 1, (size_t)(cm - g - 1)); dst[cm - g - 1] = 0;
       snprintf(nt, sizeof nt, "%s>%s,X0*,X1*,X2*,X3*,X4*,X5*,X6*,N0RLY-1*,N0RLY-2*%s", src, dst, c);
@@ -35,24 +69,24 @@ int main(void)
     r = hb3_relay(f, n, "N0RLY-1", tup, o, sizeof o);
     CHECK("edge 2: the first relay still works", r > 0 && hb3_decode(o, r, t, sizeof t, &in) > 0 && in.rxt.n == 1 && in.rxt.idx[0] == 0);
 
-    /* 3. a tuple byte of 0x80 or more, and a non-compliant WIDE path chosen by the caller, are refused */
+    /* 3. refuse an out-of-range tuple but preserve a literal WIDE path */
     { uint8_t bad[4] = { 50, 200, 45, 10 };
       CHECK("edge 3: tuple byte >= 0x80 refused", hb3_relay(f, n, "N0RLY-1", bad, o, sizeof o) == 0); }
     { const char *nt = "K0TEST-7>APLRG1,N0RLY-1*,WIDE2-3:hello world";
-      CHECK("edge 3: non-compliant WIDE in the caller's path refused", hb3_relay_to(f, n, nt, strlen(nt), "N0RLY-1", tup, o, sizeof o) == 0);
-      CHECK("edge 3: pass-through the same", hb3_relay_to_passthrough(f, n, nt, strlen(nt), "N0RLY-1", tup, o, sizeof o) == 0); }
+      CHECK("edge 3: non-compliant WIDE carried as text", hb3_relay_to(f, n, nt, strlen(nt), "N0RLY-1", tup, o, sizeof o) > 0);
+      CHECK("edge 3: pass-through the same", hb3_relay_to_passthrough(f, n, nt, strlen(nt), "N0RLY-1", tup, o, sizeof o) > 0); }
 
     /* 4. relay without the model forwards nothing that a full receiver drops for a reason other than a model or a destination code it does not hold:
      * every rejection vector must fail hb3_decode_front, except those whose stated reason is exactly that */
-    { FILE *fp = fopen("test/vectors_hb3_reject_v1.txt", "r"); static char line[4000]; int seen = 0, kept = 0;
+    { FILE *fp = fopen("test/vectors_hb3_reject_v2.txt", "r"); static char line[4000]; int seen = 0, kept = 0;
       CHECK("edge 4: the rejection vectors can be read", fp != NULL);
       while (fp && fgets(line, sizeof line, fp)) {
           char *sp; uint8_t fr[300]; size_t fn; int ok_unread;
           if (line[0] == '#' || line[0] == '\n') continue;
           sp = strchr(line, ' '); if (!sp) continue; *sp = 0;
           fn = unhex(line, fr); seen++;
-          /* the three things a relay without the model cannot see: a model or destination code it lacks, and a NUL inside PPM-coded text (the text is not there to look at) */
-          ok_unread = strstr(sp + 1, "is not held") != NULL || strstr(sp + 1, "is not assigned") != NULL || strstr(sp + 1, "PPM text holds a NUL") != NULL;
+          /* the two things a relay without the model cannot see: a model or destination code it lacks */
+          ok_unread = strstr(sp + 1, "is not held") != NULL || strstr(sp + 1, "is not assigned") != NULL;
           r = (size_t)(hb3_decode_front(fr, fn, t, sizeof t, 0) > 0);
           if (!ok_unread && r) { printf("FAIL: edge 4: a full receiver drops this and the relay without the model keeps it: %s\n", sp + 1); fails++; }
           if (ok_unread && r) kept++;

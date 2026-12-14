@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Second, independent implementation of spec 12 (LACF 3.0.0-dev.1, frame type 3C FF 03), standard library only. The 2.0.0 frame (type 02, spec 11) is in tools/hb/hb_py/hb.py.
+"""Second, independent implementation of spec 12 (LACF 3.0.0-dev.2, frame type 3C FF 03), standard library only. The 2.0.0 frame (type 02, spec 11) is in tools/hb/hb_py/hb.py.
 
     python3 -I hb.py gen < packets.txt          '<frame hex or -> <packet hex>' per packet line
     python3 -I hb.py check vectors.txt          encode and decode against '<frame> <packet>' vectors
@@ -16,12 +16,12 @@ ROOT = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 TABLE_DIR = os.path.join(ROOT, 'tools', 'hybrid', 'tables')
 INFO_MODEL_PATH = os.path.join(TABLE_DIR, 'model_hybridB_info_native.c')
 COMMENT_MODEL_PATH = os.path.join(TABLE_DIR, 'model_hybridB_comment.c')
-DEST_LIST_PATH = os.path.join(TABLE_DIR, 'tocall_set1.txt')
+DEST_LIST_PATH = os.path.join(TABLE_DIR, 'tocall_dev2.txt')
 
-# Versions. SPEC_VERSION is the semantic version of spec 12: the proposal 3.0.0-dev.1 (not adopted, needs F4MLV's agreement), frame type 3C FF 03. The 2.0.0 frame (type 02) is a separate
+# Versions. SPEC_VERSION is the semantic version of spec 12: the proposal 3.0.0-dev.2 (not adopted, needs F4MLV's agreement), frame type 3C FF 03. The 2.0.0 frame (type 02) is a separate
 # codec (tools/hb/hb_py/hb.py). V = c ss mmmmm: c = four capability bytes follow V, ss two spare bits (sent 0, ignored), mmmmm the model version (the pair of PPM tables, 32 values).
 # The destination list is not versioned. The CRC is over the bytes as sent (see crc_wire), so a relay that does not hold the model can check it.
-SPEC_VERSION = '3.0.0-dev.1'
+SPEC_VERSION = '3.0.0-dev.2'
 MODEL_VERSION = 0
 KNOWN_MODELS = (0,)
 KNOWN_TABLES = KNOWN_MODELS                  # the old name, kept for the callers that still use it
@@ -30,6 +30,19 @@ def make_v(model=MODEL_VERSION, cap=False, ss=0): return (0x80 if cap else 0) | 
 RELAY_CALL = 'N0RLY-1'
 RELAY_TUPLE = bytes([50, 20, 45, 10])  # decimal: the spec writes "50 20 45 10"
 TUPLE_MAX = (89, 88, 89, 89)
+
+
+def rxt_state(values, field):
+    """Classify a tuple field without changing its received byte."""
+    if field not in range(4):
+        return 'invalid'
+    if values is None:
+        return 'absent'
+    if len(values) != 4 or not 0 <= values[field] < 128:
+        return 'invalid'
+    if values[field] == 93 or (field == 1 and values[field] == 89):
+        return 'unmeasured'
+    return 'unknown' if values[field] >= 90 else 'measured'
 
 
 class Drop(Exception):
@@ -219,7 +232,7 @@ def enc_elem(t):
         if N <= n:
             return bytes([(0x40 if star else 0) | (n << 3) | N])
     m = re.fullmatch(r'([A-Z0-9]{1,6})(?:-([1-9][0-9]*))?', core)
-    if m and (not m.group(2) or int(m.group(2)) <= 255):
+    if m and wide_ok(t) and (not m.group(2) or int(m.group(2)) <= 255):
         ssid = int(m.group(2)) if m.group(2) else 0
         v = 0
         for ch in m.group(1).ljust(6):
@@ -455,7 +468,7 @@ def _parse(frame):
     dest_codeless = None
     if p >= len(f):
         raise Drop('truncated')
-    code = f[p] & 127                       # bit 7 (c) is reserved and ignored
+    code = f[p] & 127                       # bit 7 (r) is reserved and ignored
     p += 1
     if code == 126:
         raise Drop('reserved_dest_code')
@@ -464,12 +477,12 @@ def _parse(frame):
     else:
         dest_codeless = code
         dest = None
+    if '*' in src or (dest is not None and '*' in dest):
+        raise Drop('used_address')
     path = []
     path_start = p
     for _ in range(npath):
         t, p = dec_elem(f, p)
-        if not wide_ok(t):
-            raise Drop('wide_not_compliant')
         path.append(t)
     path_end = p
     d = dict(frame=f, header=h, kind=kind, plain=plain, src=src, path=path, path_start=path_start,
@@ -518,7 +531,7 @@ def _parse(frame):
 
 
 def decode(frame):
-    """Receiver of spec 11. Returns the TNC2 packet (bytes) or an error name (str)."""
+    """Receiver of spec 12. Returns the TNC2 packet (bytes) or an error name (str)."""
     try:
         r = _decode(frame)
         if b'\x00' in r:
@@ -555,9 +568,9 @@ def _wire(d, f):
 
 
 def crc_wire(header, V, cap, srcdest, posblock, L, body):
-    """CRC-16/X-25 over the bytes as sent: header & 7, V, the capability bytes, the source and destination bytes (between the header and the path), the position block,
+    """CRC-16/X-25 over the bytes as sent: 3C FF 03, header & 7, V, the capability bytes, the source and destination bytes (between the header and the path), the position block,
     L (LACF content only) and the payload or text. The path, the RXT block and the CRC field itself are not covered."""
-    return crc16_x25(bytes([header & 7, V]) + cap + srcdest + posblock + (bytes([L]) if L is not None else b'') + body)
+    return crc16_x25(bytes([0x3c, 0xff, 3, header & 7, V]) + cap + srcdest + posblock + (bytes([L]) if L is not None else b'') + body)
 
 
 def _check_crc(d, f, V, cap, L, crc, body):
@@ -583,10 +596,14 @@ def verify(frame):
             raise Drop('should_be_raw')
         if d['kind'] == 3 and d['alt_off'] is not None and d['alt_off'] > L:
             raise Drop('bad_altitude_offset')
+        if d['kind'] == 3 and len(d['pfx']) + L + len(d['alt_text'] or b'') > 255:
+            raise Drop('too_long')
+    if d['plain'] or (V & 31) in KNOWN_MODELS:
+        _decode(frame, allow_missing_dest=True)
     return d
 
 
-def _decode(frame):
+def _decode(frame, allow_missing_dest=False):
     d = _parse(frame)
     f, kind = d['frame'], d['kind']
     V, cap, L, crc, body = _wire(d, f)
@@ -594,9 +611,9 @@ def _decode(frame):
     dest = d['dest']
     if dest is None:
         dl = get_destlist()
-        if d['dest_code'] not in dl:
+        if d['dest_code'] not in dl and not allow_missing_dest:
             raise Drop('dest_code_unknown')
-        dest = dl[d['dest_code']]
+        dest = dl.get(d['dest_code'], '?')
     if d['plain']:                                    # plain content uses no model: the model bits are ignored
         info = rebuild_info(d['pfx'], d['alt_off'], d['alt_text'], body) if kind & 1 else body
         return _tnc2(d['src'], dest, d['path'], info)
@@ -612,6 +629,8 @@ def _decode(frame):
 
 
 def _tnc2(src, dest, path, info):
+    if b'\x00' in info or len(info) > 255:
+        raise Drop('nul' if b'\x00' in info else 'too_long')
     return (src + '>' + ','.join([dest] + path)).encode('latin-1') + b':' + info
 
 
@@ -629,6 +648,8 @@ def split_tnc2(pkt):
     if b'>' in s[:gt] or ':' in s[:gt].decode('latin-1'):
         return None
     elems = head.split(',')
+    if b'*' in s[:gt] or '*' in elems[0]:
+        return None
     return s[:gt].decode('latin-1'), elems[0], elems[1:], s[co + 1:]
 
 
@@ -636,7 +657,7 @@ _WIDE_SHAPE = re.compile(r'^WIDE(\d+)(?:-(\d+))?\*?$')
 
 
 def wide_ok(t):
-    """A path element shaped like a WIDE alias must follow the APRS rule (n 1 to 7, N 1 to n). One that does not is not carried and not repeated on RF."""
+    """A path element shaped like a WIDE alias must follow the APRS rule (n 1 to 7, N 1 to n). Use a text element for exceptions."""
     m = _WIDE_SHAPE.match(t)
     if not m:
         return True
@@ -646,17 +667,22 @@ def wide_ok(t):
     return N is None or (len(N) == 1 and 1 <= int(N) <= int(n))
 
 
+def valid_path_element(t):
+    return bool(t) and t != '*' and '*' not in t[:-1]
+
+
 def path_ok(tnc2):
-    """False if the packet's path holds a non-compliant WIDEn-N; the caller must then drop the packet, not send it in any other form."""
     sp = split_tnc2(bytes(tnc2))
-    return sp is None or all(wide_ok(t) for t in sp[2])
+    return sp is not None and len(sp[2]) <= 15 and all([sp[1], *sp[2]])
 
 
 def encode(tnc2, version=MODEL_VERSION, cap=None):
     """version is the model version; cap is None or the four capability bytes (bytes or a 32-bit int)."""
-    if isinstance(cap, int):
-        cap = cap.to_bytes(CAP_LEN, 'big')
     try:
+        if isinstance(cap, int):
+            cap = cap.to_bytes(CAP_LEN, 'big')
+        if cap is not None and len(cap) != CAP_LEN:
+            return None
         fr = _encode(bytes(tnc2), version, cap)
     except (Drop, OverflowError):
         return None
@@ -679,8 +705,6 @@ def _encode(pkt, version, cap=None):
         return None
     pe = []
     for t in path:
-        if not wide_ok(t):
-            return None
         e = enc_elem(t)
         if e is None:
             return None
@@ -729,26 +753,29 @@ def _encode(pkt, version, cap=None):
 # ---------------------------------------------------------------- relay
 
 def relay(frame, relay_call=RELAY_CALL, tuple_bytes=RELAY_TUPLE, passthrough=False):
-    """Relay a received frame (spec 11 Relay and Conformance). Returns the new frame or None.
-    passthrough=True is 'Relay without the model': every structural check is kept, but the content is not decoded, so a frame
+    """Relay a received frame (spec 12 Relay and Conformance). Returns the new frame or None.
+    passthrough=True is 'Relay without the model': every structural check is kept, and known models are checked, so a frame
     whose model or destination code the relay does not hold is forwarded, with its content field copied byte for byte."""
     try:
         d = _parse(frame)
         if passthrough:
-            verify(frame)                                   # the structure and the CRC over the bytes as sent: no model needed
+            verify(frame)                                   # use every check possible locally
         elif not isinstance(_decode_ok(frame), bytes):
             return None
     except Drop:
         return None
     f = d['frame']
     path = d['path']
+    if not all(valid_path_element(t) for t in path):
+        return None
     j = next((i for i, t in enumerate(path) if not t.endswith('*')), None)
     if j is None or path[j] not in ('WIDE1-1', 'WIDE2-1', 'WIDE2-2'):
         return None
     if any(b >= j for b, _ in d['tuples']):                      # a tuple on the relay's own element or a later one: tuples belong to used elements, so no conforming relay made this frame
         return None
     me = enc_elem(relay_call + '*')
-    if me is None or len(tuple_bytes) != 4:
+    if (me is None or not relay_call or any(c in relay_call for c in '*,:>') or relay_call + '*' in path
+            or (tuple_bytes is not None and (len(tuple_bytes) != 4 or max(tuple_bytes) >= 128))):
         return None
     expand = path[j] == 'WIDE2-2'
     newpath = [enc_elem(t) for t in path]
@@ -773,7 +800,7 @@ def relay(frame, relay_call=RELAY_CALL, tuple_bytes=RELAY_TUPLE, passthrough=Fal
         return (b'\x3c\xff\x03' + bytes([header]) + front + b''.join(newpath) + middle
                 + b''.join(t for _, t in tup) + (bytes([mask]) if tup else b''))
     tup = old[:]
-    if j <= 6:
+    if j <= 6 and tuple_bytes is not None:
         tup = [(b, t) for b, t in old if b != j] + [(j, bytes(tuple_bytes))]
         tup.sort(key=lambda x: x[0])
     out = build(tup)
@@ -802,15 +829,19 @@ def _decode_ok(frame):
 
 # ---------------------------------------------------------------- capability bytes
 
-ROLES = ('transmit_only', 'listens', 'digipeater', 'digipeater_late', 'igate', 'igate_digipeater', 'igate_digipeater_late', 'reserved')
-_CAP_FIELDS = (('role', 3), ('model', 5), ('sf', 3), ('bw', 2), ('cr', 2), ('power', 6), ('preset', 5), ('spare', 6))     # bit 31 first; 32 bits in all
+ROLES = {0: 'transmit_only', 1: 'listens', 2: 'digipeater', 5: 'igate_digipeater'}
+PLAIN_ONLY = 32
+POWER_UNKNOWN = -64
+_CAP_FIELDS = (('role', 3), ('model', 6), ('sf', 3), ('bw', 2), ('cr', 2),
+               ('power', 7), ('frequency_id', 5), ('spare', 4))
 
 
-def pack_capability(role, model, sf, bw, cr, power, preset):
-    """The four capability bytes (spec 12, 'Capability bytes'). sf 0..7 = SF5..SF12, bw 0..3 = 62.5/125/250/500 kHz, cr 0..3 = 4/5..4/8, power = dBm exactly (0 unknown, 1 to 63),
-    preset 0 channel heard on, 1 = 144.390 AFSK, 2 = 433.775, 3 = 439.9125, 4 = 434.855; the six spare bits are sent as 0."""
+def pack_capability(role, model, sf, bw, cr, power, frequency_id):
+    """Advertise one model or PLAIN_ONLY, configured dBm or POWER_UNKNOWN."""
+    if role not in ROLES or model > PLAIN_ONLY or frequency_id > 3:
+        raise ValueError('reserved capability')
     n = 0
-    for (name, bits), v in zip(_CAP_FIELDS, (role, model, sf, bw, cr, power, preset, 0)):
+    for (name, bits), v in zip(_CAP_FIELDS, (role, model, sf, bw, cr, power + 64, frequency_id, 0)):
         if not 0 <= v < (1 << bits):
             raise ValueError(name)
         n = (n << bits) | v
@@ -818,11 +849,14 @@ def pack_capability(role, model, sf, bw, cr, power, preset):
 
 
 def parse_capability(b):
+    if len(b) != CAP_LEN:
+        raise ValueError('capability length')
     n = int.from_bytes(bytes(b), 'big')
     out = {}
     for name, bits in reversed(_CAP_FIELDS):
         out[name] = n & ((1 << bits) - 1)
         n >>= bits
+    out['power'] -= 64
     return out
 
 

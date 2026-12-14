@@ -1,5 +1,9 @@
 # APRS-PPM: LoRa APRS packets about 40% smaller
 
+> **Working draft** [3.0.0-dev.2](spec/12-lacf-3.0-dev.2.md) describes the current hb3 codecs and the v2 vector files. The dev.1 material below is historical.
+- [LACF 3.0.0-dev.2 host checks (French)](docs/tests/2026-12-14/LACF_3_DEV2_fr.md)
+
+
 > **LACF 2.0.0 is historical (9 November 2026).** It was an RF-tested experiment and is retired as a type `3C FF 02` format: F4MLV asked that type 02 stay his native draft 0 (the format Jon, N7UV, stayed with), and K6ATV agrees. Its spec, codec and tag `v2.0.0` stay as the record; the successor is the proposal in [spec 12](spec/12-lacf-3.0-dev-byte-plan.md) (type `3C FF 03`). The firmware page below is switched off.
 
 > **LACF 2.0.0 (2 November 2026): protocol version 2. It is not compatible with the earlier test builds (1 and 2 November).**

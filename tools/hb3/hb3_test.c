@@ -1,4 +1,4 @@
-/* Tests and tools for the spec 11 reference frame (tools/hb/hb.c).  Run from the repository root.
+/* Tests and tools for the spec 12 reference frame (tools/hb3/hb3.c).  Run from the repository root.
  *   hb3_test gen  < packets.txt          TNC2 packets -> "<frame hex> <tnc2 hex>" vectors ("-" for a packet that cannot be encoded)
  *   hb3_test check VECTORS               every vector must encode to its frame and decode to its packet
  *   hb3_test recv                        lines "<frame hex>" -> the accepted TNC2 as hex, or "-" (cross-check against another implementation)
@@ -34,15 +34,15 @@ static size_t read_lines(const char *path, char (*lines)[700], size_t max)
 
 int main(int argc, char **argv)
 {
-    const char *list = getenv("HB3_LIST") ? getenv("HB3_LIST") : "tools/hybrid/tables/tocall_set1.txt";
+    const char *list = getenv("HB3_LIST") ? getenv("HB3_LIST") : "tools/hybrid/tables/tocall_dev2.txt";
     static char lines[20000][700]; size_t n, i; uint8_t fr[400]; char tn[800];
-    if (hb3_load_list(list) != 62) { fprintf(stderr, "cannot load the destination list %s (run from the repository root)\n", list); return 2; }
+    if (hb3_load_list(list) != 2) { fprintf(stderr, "cannot load the destination list %s (run from the repository root)\n", list); return 2; }
     if (hb3_crc16((const uint8_t *)"123456789", 9) != 0x906E) { fprintf(stderr, "CRC check value wrong\n"); return 2; }
     if (argc < 2) { fprintf(stderr, "usage: hb3_test gen|check|recv|relaygen|props|time [file]\n"); return 2; }
 
     if (!strcmp(argv[1], "gen")) {
         n = read_lines(NULL, lines, 20000);
-        printf("# Spec 11 test vectors: <frame hex> <TNC2 packet hex>. Proposal 3.0.0-dev.1: model version 0 (V = 0x00), destination list set 1 (fixed codes). '-' = not encodable (a plain frame is sent).\n");
+        printf("# Spec 12 test vectors: <frame hex> <TNC2 packet hex>. Proposal 3.0.0-dev.2: model version 0 (V = 0x00), trial destination list dev.2. '-' = not encodable.\n");
         for (i = 0; i < n; i++) { size_t w = hb3_encode(lines[i], strlen(lines[i]), NULL, fr, sizeof fr, NULL); if (w) hexout(fr, w); else fputs("-", stdout); putchar(' '); hexout((uint8_t *)lines[i], strlen(lines[i])); putchar('\n'); }
         return 0;
     }
@@ -105,7 +105,7 @@ int main(int argc, char **argv)
         return bad != 0 || !f;
     }
     if (!strcmp(argv[1], "relaychain") || !strcmp(argv[1], "relaycheck")) {
-        /* relay vectors: the relay is N0RLY-(k+1) with tuple 50+k 20+k 45+k 10+k, k = tuples already in the frame (spec 11 Conformance) */
+        /* relay vectors: the relay is N0RLY-(k+1) with tuple 50+k 20+k 45+k 10+k, k = tuples already in the frame (spec 12 Conformance) */
         int chain = !strcmp(argv[1], "relaychain");
         if (!chain) {
             FILE *f = fopen(argv[2], "r"); char l[3000]; int cnt = 0, bad = 0;
@@ -160,6 +160,9 @@ int main(int argc, char **argv)
             if (l[0] == '#' || l[0] == '\n') continue;
             a = strchr(l, ' '); if (!a) continue; *a++ = 0; b = strchr(a, ' '); if (!b) continue; *b++ = 0;
             wl = unhex(l, want, sizeof want); tl = unhex(a, txt, sizeof txt); txt[tl] = 0; unhex(b, cap3, sizeof cap3); cnt++;
+            { int fields[7]; uint8_t packed[4];
+              hb3_cap_parse(cap3, fields);
+              if (!hb3_cap_pack(fields, packed) || memcmp(packed, cap3, 4)) { bad++; continue; } }
             w = hb3_encode_cap((char *)txt, tl, NULL, cap3, fr, sizeof fr, &in);
             if (w != wl || memcmp(fr, want, wl)) { bad++; printf("capability vector %d: encode mismatch\n", cnt); continue; }
             r = hb3_decode(want, wl, tn, sizeof tn, &in);
@@ -220,7 +223,7 @@ int main(int argc, char **argv)
             for (k = 1; k <= 8; k++) { uint8_t b[400]; size_t q; memcpy(b, fr, w); for (q = 0; q < k; q++) b[w + q] = (uint8_t)rnd(); app_n[c]++; if (hb3_decode(b, w + k, tn, sizeof tn, NULL) > 0) app_acc[c]++; }
             { size_t bit; for (bit = 0; bit < w * 8; bit++) {
                 uint8_t b[400]; size_t byte = bit / 8; int reg, dd; memcpy(b, fr, w); b[byte] ^= (uint8_t)(1u << (bit % 8)); flip_n[c]++;
-                reg = byte < 4 ? 0 : byte < in.path_start ? 1 : byte < in.front_len ? 2 : byte < in.content_start ? 3 : (c == 0 && byte < in.content_start + 4) ? 4 : 5;
+                reg = byte < 4 ? 0 : byte < in.path_start ? 1 : byte < in.front_len ? 2 : byte < in.content_start ? 3 : (byte < in.content_start + (c == 0 ? 4 : 3)) ? 4 : 5;
                 reg_n[c][reg]++;
                 dd = hb3_decode(b, w, tn, sizeof tn, NULL);
                 if (dd > 0) { flip_acc[c]++; if (dd != (int)strlen(lines[i]) || memcmp(tn, lines[i], (size_t)dd)) { flip_wrong[c]++; reg_wrong[c][reg]++; } }
@@ -235,7 +238,7 @@ int main(int argc, char **argv)
               } }
             { uint8_t out[400]; size_t r = hb3_relay(fr, w, "N0RLY-1", TUP, out, sizeof out);
               if (r) { rl_n++; d = hb3_decode(out, r, tn, sizeof tn, &in);
-                       if (d > 0 && in.has_rxt) { size_t ca = 0; rl_ok++; while (ca < w && ca < r && fr[w - 1 - ca] == out[r - 1 - 5 - ca]) ca++; if (ca >= in.content_len) rl_copy++; } } }
+                       if (d > 0 && in.has_rxt) { size_t ca = 0; rl_ok++; while (ca < w && ca + 5 < r && fr[w - 1 - ca] == out[r - 1 - 5 - ca]) ca++; if (ca >= in.content_len) rl_copy++; } } }
         }
         printf("%ld frames, %ld with PPM content and %ld with plain content; intact frames decoded to the original: %ld\n", frames[0] + frames[1], frames[0], frames[1], intact_ok);
         { int kk;
@@ -251,6 +254,10 @@ int main(int argc, char **argv)
         printf("\nframes with one RXT tuple: %ld, decoded with the tuple intact: %ld\n", rx_n, rx_ok);
         printf("relayed frames: %ld, accepted by the receiver with an RXT block: %ld, content bytes copied unchanged: %ld\n", rl_n, rl_ok, rl_copy);
         (void)rxcut_n; (void)rxcut_acc;
+        for (int group = 0; group < 2; group++) {
+            if (cut_acc[group] || app_acc[group] || flip_wrong[group] != reg_wrong[group][2]) return 1;
+        }
+        if (!intact_ok || intact_ok != frames[0] + frames[1] || rx_n != rx_ok || rl_n != rl_copy) return 1;
         return 0;
     }
     if (!strcmp(argv[1], "time") && argc > 2) {

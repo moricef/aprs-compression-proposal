@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Spec 11 relay edge vectors: cases where the relay's behaviour is easy to get wrong.   python3 tools/hb3/gen_relay_edge.py > test/vectors_hb3_relay_edge_v1.txt
+"""Spec 12 relay edge vectors: cases where the relay's behaviour is easy to get wrong.   python3 tools/hb3/gen_relay_edge.py > test/vectors_hb3_relay_edge_v2.txt
 Each line: <received frame hex> <relayed frame hex, or - if the relay must NOT relay it> <relayed packet hex, or ->. The relay is N0RLY-(k+1) with tuple bytes 50+k 20+k 45+k 10+k,
 k = the tuples already in the frame (the same rule as the other relay vectors). The relayed frames are those of the Python implementation, which copies the source and destination bytes verbatim."""
 import importlib.util, os, sys
@@ -23,8 +23,8 @@ def with_tuples(f, tuples, idxs):
     return f[:3] + bytes([f[3] | 8]) + f[4:] + b''.join(tuples) + bytes([mask])
 base = H.encode(b'N0CALL-9>APLRG1,WIDE1-1,WIDE2-2:' + INFO)
 d = H._parse(base); dest_at = d['path_start'] - 1
-# 1. the reserved bit c of the destination byte describes the originating station: a relay copies it as received
-f = bytearray(base); f[dest_at] |= 0x80; add(recrc(bytes(f)), 'bit c set on the destination byte is copied')
+# 1. the reserved bit r of the destination byte is ignored: a relay copies it as received
+f = bytearray(base); f[dest_at] |= 0x80; add(recrc(bytes(f)), 'bit r set on the destination byte is copied')
 # 2. a listed destination sent in escape form (code 127 and the element) stays in escape form
 se_end = dest_at
 name = H.get_destlist(0)[base[dest_at] & 0x7F]
@@ -50,6 +50,6 @@ add(packet_of_length(253), 'long packet: too long even without the relay\'s own 
 for recv, r, why in out:
     if r is not None:
         assert isinstance(H.decode(r), bytes), why
-sys.stdout.write('# Spec 11 relay edge vectors: <received frame hex> <relayed frame hex, or - when the relay must not relay it> <relayed packet hex, or ->. Relay N0RLY-(k+1), tuple bytes 50+k 20+k 45+k 10+k.\n')
+sys.stdout.write('# Spec 12 relay edge vectors: <received frame hex> <relayed frame hex, or - when the relay must not relay it> <relayed packet hex, or ->. Relay N0RLY-(k+1), tuple bytes 50+k 20+k 45+k 10+k.\n')
 for recv, r, why in out:
     sys.stdout.write('%s %s %s\n' % (recv.hex(), r.hex() if r is not None else '-', H.decode(r).hex() if r is not None else '-'))
