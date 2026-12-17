@@ -44,10 +44,30 @@ reduces total frame size by 36.9%. The local captures support a
 comparison of frame sizes. Airtime and performance on other stations
 were outside the scope of this measurement.
 
-A separate two-relay radio test took place on
-15 December 2026. [`verify_air.py`](../../../verify_air.py) decodes the
-three recorded frames and checks that each RXT tuple stays with its
-path element.
-
 Literal encoding preserves unusual path elements such as `WIDE2*2`
 and elements with two asterisks. The reference relay abstains in these cases.
+
+## Radio tests, 15 December 2026
+
+### Two successive relays
+
+[`verify_air.py`](../../../verify_air.py) decodes the three recorded
+frames and checks that each RXT tuple stays with its path element.
+
+### Transmission duration at SF12
+
+A TTGO LoRa32 V2.1 transmitted each of the three packets once per
+format, without relaying, at 434.100 MHz, SF12, 125 kHz bandwidth and
+CR 4/5. Both receiving boards recovered the same text in all three
+formats.
+
+| Packet | Text 01 | Native 02 | LACF 03 | 03 reduction vs. 01 | 03 reduction vs. 02 |
+|---|---:|---:|---:|---:|---:|
+| Short status | 29 bytes · 1,651 ms | 18 bytes · 1,323 ms | 17 bytes · 1,323 ms | 19.9% | ≈ 0% |
+| Long status | 65 bytes · 2,798 ms | 44 bytes · 2,143 ms | 35 bytes · 1,815 ms | 35.1% | 15.3% |
+| Position with comment | 78 bytes · 3,290 ms | 47 bytes · 2,307 ms | 37 bytes · 1,979 ms | 39.8% | 14.2% |
+
+The timer measured the `radio.transmit()` call and excluded time spent
+waiting for the channel. The durations include driver overhead and
+exceed calculated airtime by 4.3 to 4.9 ms. The reductions use the
+measurements in microseconds.

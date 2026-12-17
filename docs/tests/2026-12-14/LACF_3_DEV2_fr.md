@@ -42,7 +42,27 @@ restent locales. Le transport littéral préserve les chemins atypiques
 comme `WIDE2*2` et les doubles astérisques. Le relais de référence s’abstient
 dans ces cas.
 
-Un essai radio distinct a eu lieu le 15 décembre 2026 avec deux relais.
+## Essais radio du 15 décembre 2026
+
+### Deux relais successifs
+
 Le script [`verify_air.py`](../../../verify_air.py) redécode les trois
 trames de cet essai et vérifie que chaque tuple RXT reste associé à son
 élément du chemin.
+
+### Durées d’émission en SF12
+
+Une TTGO LoRa32 V2.1 a émis chacun des trois paquets une fois par format,
+sans relais, à 434,100 MHz, SF12, BW 125 kHz et CR 4/5. Les deux cartes
+réceptrices ont restitué le même texte pour les trois formats.
+
+| Paquet | Texte 01 | Natif 02 | LACF 03 | Gain 03 sur 01 | Gain 03 sur 02 |
+|---|---:|---:|---:|---:|---:|
+| Statut court | 29 o · 1 651 ms | 18 o · 1 323 ms | 17 o · 1 323 ms | 19,9 % | ≈ 0 % |
+| Statut long | 65 o · 2 798 ms | 44 o · 2 143 ms | 35 o · 1 815 ms | 35,1 % | 15,3 % |
+| Position commentée | 78 o · 3 290 ms | 47 o · 2 307 ms | 37 o · 1 979 ms | 39,8 % | 14,2 % |
+
+Le chronomètre entourait l’appel à `radio.transmit()`, hors attente du
+canal. Les durées incluent le traitement du pilote et dépassent de
+4,3 à 4,9 ms le temps d’antenne calculé. Les gains sont calculés à partir
+des mesures en microsecondes.
