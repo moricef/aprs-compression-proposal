@@ -768,8 +768,8 @@ def relay(frame, relay_call=RELAY_CALL, tuple_bytes=RELAY_TUPLE, passthrough=Fal
     path = d['path']
     if not all(valid_path_element(t) for t in path):
         return None
-    j = next((i for i, t in enumerate(path) if not t.endswith('*')), None)
-    if j is None or path[j] not in ('WIDE1-1', 'WIDE2-1', 'WIDE2-2'):
+    j = max((i + 1 for i, t in enumerate(path) if t.endswith('*')), default=0)     # every element up to the last starred one is used
+    if j >= len(path) or path[j] not in ('WIDE1-1', 'WIDE2-1', 'WIDE2-2'):
         return None
     if any(b >= j for b, _ in d['tuples']):                      # a tuple on the relay's own element or a later one: tuples belong to used elements, so no conforming relay made this frame
         return None

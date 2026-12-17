@@ -114,6 +114,12 @@ def pt_ok(r, p, nn):
 ok('pass-through vectors (%d) agree' % len(v), all(pt_ok(*x) for x in v))
 v = vec('vectors_hb3_reject_v2.txt')
 ok('rejection vectors (%d) are all dropped' % len(v), all(not isinstance(H.decode(bytes.fromhex(x[0])), bytes) for x in v))
+def star_ok(i, o):
+    r = H.relay(H.encode(i), 'N0ME')
+    return r is not None and H.decode(r) == o
+ok('relay starts after the last starred element',
+   star_ok(b'N0CALL>APLRG1,N0ONE,N0TWO*,WIDE2-1:>ok', b'N0CALL>APLRG1,N0ONE,N0TWO*,N0ME*:>ok') and
+   star_ok(b'N0CALL>APLRG1,WIDE1-1,N0TWO*,WIDE2-1:>ok', b'N0CALL>APLRG1,WIDE1-1,N0TWO*,N0ME*:>ok'))
 for n_, c, note in res: print('PASS' if c else 'FAIL', n_, note)
 print('%d/%d pass' % (sum(c for _, c, _ in res), len(res)))
 sys.exit(0 if all(c for _, c, _ in res) else 1)

@@ -639,9 +639,9 @@ static size_t relay_wide(const uint8_t *fr, size_t n, const char *relay_call, co
     int k, relay_idx = -1; char tmp[40];
     if (len <= 0 || !tnc_parse(tn, (size_t)len, &t)) return 0;
     t2 = t;
-    for (k = 0; k < t2.np; k++) {                                           /* the first element that is not yet used */
-        size_t l = strlen(t2.path[k]);
-        if (l && t2.path[k][l - 1] == '*') continue;
+    int first = 0;                                                          /* every element up to the last starred one is used, whether it has its own star or not */
+    for (k = 0; k < t2.np; k++) { size_t l = strlen(t2.path[k]); if (l && t2.path[k][l - 1] == '*') first = k + 1; }
+    for (k = first; k < t2.np; k++) {                                       /* the first element that is not yet used */
         if (!strcmp(t2.path[k], "WIDE1-1")) { snprintf(tmp, sizeof tmp, "%s*", relay_call); strcpy(t2.path[k], tmp); relay_idx = k; }
         else if (!strcmp(t2.path[k], "WIDE2-1")) { snprintf(tmp, sizeof tmp, "%s*", relay_call); strcpy(t2.path[k], tmp); relay_idx = k; }
         else if (!strcmp(t2.path[k], "WIDE2-2") && t2.np < 15) {

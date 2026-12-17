@@ -63,6 +63,15 @@ int main(void)
               in.rxt.n == 2 && in.rxt.idx[0] == 0 && in.rxt.idx[1] == 1 &&
               !memcmp(in.rxt.t[0], old.t[0], 4) && !memcmp(in.rxt.t[1], tup, 4));
     }
+    {
+        const char *in1[2] = { "N0CALL>APLRG1,N0ONE,N0TWO*,WIDE2-1:>ok", "N0CALL>APLRG1,WIDE1-1,N0TWO*,WIDE2-1:>ok" };
+        const char *out1[2] = { "N0CALL>APLRG1,N0ONE,N0TWO*,N0ME*:>ok", "N0CALL>APLRG1,WIDE1-1,N0TWO*,N0ME*:>ok" };
+        for (int k = 0; k < 2; k++) {
+            n = hb3_encode(in1[k], strlen(in1[k]), NULL, f, sizeof f, NULL);
+            r = hb3_relay(f, n, "N0ME", tup, o, sizeof o);
+            CHECK("relay starts after the last starred element", r && hb3_decode(o, r, t, sizeof t, &in) > 0 && !strcmp(t, out1[k]));
+        }
+    }
     /* 1. an earlier tuple whose element lands at the eighth place or later of the new path: it is left out (the mask has seven bits), the frame still decodes */
     { const char *packet = "K0TEST-7>APLRG1,WIDE1-1,WIDE2-2:hello world";
       r = hb3_encode(packet, strlen(packet), NULL, o, sizeof o, NULL);
