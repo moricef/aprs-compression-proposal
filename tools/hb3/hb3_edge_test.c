@@ -18,10 +18,16 @@ int main(void)
     {
         const char *packet = "N0CALL>APLRG1,WIDE1-2:>ok";
         const uint8_t literal[] = {0xc7,'W','I','D','E','1','-','2'};
+        CHECK("literal WIDE is valid text", hb3_path_ok(packet, strlen(packet)));
         n = hb3_encode(packet, strlen(packet), NULL, f, sizeof f, &in);
         CHECK("literal WIDE and CRC", n == 24 && !memcmp(f + 10, literal, sizeof literal)
               && f[19] == 0x05 && f[20] == 0x16);
         CHECK("no forwarding via malformed alias", !hb3_relay(f, n, "N0RLY-1", tup, o, sizeof o));
+        packet = "N0CALL>APLRG1,WIDE7-7:>ok";
+        n = hb3_encode(packet, strlen(packet), NULL, f, sizeof f, &in);
+        CHECK("WIDE7-7 is compact", n > 10 && f[10] == 0x3f &&
+              hb3_decode(f, n, t, sizeof t, &in) > 0 && !strcmp(t, packet));
+        CHECK("WIDE7-7 outside built-in policy", !hb3_relay(f, n, "N0RLY-1", tup, o, sizeof o));
         int fields[7] = {5, 31, 7, 1, 0, -9, 3}, parsed[7];
         const uint8_t expected[] = {0xaf, 0xf4, 0x6e, 0x30};
         CHECK("exact capability bits", hb3_cap_pack(fields, f) && !memcmp(f, expected, 4));
@@ -76,6 +82,18 @@ int main(void)
     n = hb3_encode("K0TEST-7>APLRG1,N0RLY-1*,WIDE2-1:hello world", 44, NULL, f, sizeof f, NULL);
     r = hb3_relay(f, n, "N0RLY-1", tup, o, sizeof o);
     CHECK("edge 2: not repeated by the same call again", r == 0);
+    {
+        const char *packet = "N0CALL>APLRG1,N0ME,N0TWO*,WIDE2-1:>ok";
+        n = hb3_encode(packet, strlen(packet), NULL, f, sizeof f, NULL);
+        CHECK("own call before the last star encodes", n > 0);
+        CHECK("own call before the last star stops the relay",
+              !hb3_relay(f, n, "N0ME", tup, o, sizeof o));
+        CHECK("own call before the last star stops pass-through",
+              !hb3_relay_passthrough(f, n, "N0ME", tup, o, sizeof o));
+        const char *rewrite = "N0CALL>APLRG1,N0ME,N0TWO*,N0ME*:>ok";
+        CHECK("caller-supplied path cannot repeat the same call",
+              !hb3_relay_to(f, n, rewrite, strlen(rewrite), "N0ME", tup, o, sizeof o));
+    }
     n = hb3_encode("K0TEST-7>APLRG1,WIDE1-1:hello world", 35, NULL, f, sizeof f, NULL);
     r = hb3_relay(f, n, "N0RLY-1", tup, o, sizeof o);
     CHECK("edge 2: the first relay still works", r > 0 && hb3_decode(o, r, t, sizeof t, &in) > 0 && in.rxt.n == 1 && in.rxt.idx[0] == 0);

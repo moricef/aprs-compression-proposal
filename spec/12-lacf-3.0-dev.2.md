@@ -48,8 +48,20 @@ Registry governance and independent corpus measurements remain open.
 | PPM | L = 1–255, nonempty canonical payload, payload size + 1 strictly below L | Check size even without the model |
 | RXT | 1–7 tuples when present, indices 0–6 counted from zero, strictly increasing and within the path, bytes below 128 | Keep earlier tuples with their elements. No new tuple if unmeasured or index above 6 |
 
-Encode a WIDE-shaped string outside the compact range as a text element,
-including `WIDE1-2` and `WIDE01-1`. Reconstruct the original string.
+This replaces the dev.1 rule for [non-compliant WIDE paths](12-lacf-3.0-dev-byte-plan.md#non-compliant-wide-paths).
+Preserve strings such as `WIDE1-2`, `WIDE8-1` and `WIDE01-1` verbatim as text.
+No relay policy may treat them as repeat requests. Invalid compact binary
+values still cause rejection. The reference functions `hb3_path_ok()` (C)
+and `path_ok()` (Python) check TNC2 address syntax. Callers must check
+forwarding eligibility separately. In both versions `WIDE7-7` is a valid
+compact alias (`0x3f`). The built-in relay policy acts only on `WIDE1-1`,
+`WIDE2-1` and `WIDE2-2`.
+
+All path elements through the last starred element are used. Consider only
+the next element, or the first element if none is starred. Abstain if
+there is no next element or if the relay's own callsign, including its
+SSID, appears anywhere in the used part, even without its own star.
+
 A station making its own packet may fall back to type 01 only if permitted
 and it fits. A relay keeps the received format. It need not understand a
 missing model or an unassigned destination to validate the front and CRC.

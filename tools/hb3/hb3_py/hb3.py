@@ -773,6 +773,9 @@ def relay(frame, relay_call=RELAY_CALL, tuple_bytes=RELAY_TUPLE, passthrough=Fal
         return None
     if any(b >= j for b, _ in d['tuples']):                      # a tuple on the relay's own element or a later one: tuples belong to used elements, so no conforming relay made this frame
         return None
+    # An earlier relay can lose its star when the next relay marks its own hop.
+    if relay_call in path[:j]:
+        return None
     me = enc_elem(relay_call + '*')
     if (me is None or not relay_call or any(c in relay_call for c in '*,:>') or relay_call + '*' in path
             or (tuple_bytes is not None and (len(tuple_bytes) != 4 or max(tuple_bytes) >= 128))):

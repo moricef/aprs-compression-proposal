@@ -12,14 +12,21 @@ cs = lambda f: H._parse(f)['cstart']
 ok('frame type byte is 03 (the 2.0.0 type 02 frame is not read by this codec)', fr[:3] == b'\x3c\xff\x03' and H.decode(b'\x3c\xff\x02' + fr[3:]) == 'not_native')
 ok('V of a normal frame is 0x00 (model 0, no capability)', fr[cs(fr)] == 0x00)
 ok('example frame is 35 bytes and decodes', len(fr) == 35 and H.decode(fr) == PKT)
-ok('literal WIDE and prefix CRC', H.encode(b'N0CALL>APLRG1,WIDE1-2:>ok') ==
+literal = b'N0CALL>APLRG1,WIDE1-2:>ok'
+ok('literal WIDE and prefix CRC', H.path_ok(literal) and H.encode(literal) ==
    bytes.fromhex('3cff0310805994a62c00c757494445312d320005163e6f6b'))
+wide = b'N0CALL>APLRG1,WIDE7-7:>ok'
+ok('WIDE7-7 compact but outside built-in policy', H.enc_elem('WIDE7-7') == b'\x3f'
+   and H.decode(H.encode(wide)) == wide and H.relay(H.encode(wide)) is None)
 ok('exact capability bits', H.pack_capability(5, 31, 7, 1, 0, -9, 3).hex() == 'aff46e30')
 partial = bytes([89, 89, 93, 127])
 ok('RXT measurement states', H.rxt_state(None, 0) == 'absent' and
    [H.rxt_state(partial, i) for i in range(4)] == ['measured', 'unmeasured', 'unmeasured', 'unknown'])
 second = H.relay(H.relay(fr, tuple_bytes=partial), 'N0RLY-2', None)
 ok('second relay adds no tuple if unmeasured', H._parse(second)['tuples'] == [(0, partial)])
+used = H.encode(b'N0CALL>APLRG1,N0ME,N0TWO*,WIDE2-1:>ok')
+ok('own call before the last star stops both relay modes',
+   used and H.relay(used, 'N0ME') is None and H.relay_passthrough(used, 'N0ME') is None)
 ok('ambiguous path travels literally but stops here', all(
     H.decode(H.encode(p)) == p and H.relay(H.encode(p)) is None
     for p in (b'N0CALL>APLRG1,N0ABC**,WIDE1-1:>ok', b'N0CALL>APLRG1,WIDE2*2:>ok')))
