@@ -127,7 +127,9 @@ Run `make hb3-crosscheck` from the repository root with the checked-in
 vectors. Regenerate with `make hb3-vectors` and compare the seven
 `test/vectors_hb3*_v2.txt` files. Use `python3 tools/hb3/check_capture.py FILE...`
 for local, newline-delimited TNC2 captures. It compares both implementations
-and prints only counts and sizes. See the [host test report](../docs/tests/2026-12-14/LACF_3_DEV2_fr.md).
+and prints only counts and sizes. See the host test report in
+[English](../docs/tests/2026-12-14/LACF_3_DEV2_en.md) or
+[French](../docs/tests/2026-12-14/LACF_3_DEV2_fr.md).
 
 For future training, `tools/hybrid/train_layout_model.py --manifest FILE`
 records the capture filter, parameters, input hashes and output hash.

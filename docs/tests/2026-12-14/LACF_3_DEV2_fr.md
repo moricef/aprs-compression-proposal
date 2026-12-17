@@ -42,4 +42,7 @@ restent locales. Le transport littéral préserve les chemins atypiques
 comme `WIDE2*2` et les doubles astérisques. Le relais de référence s’abstient
 dans ces cas.
 
-Aucun essai sur carte ou par radio ne fait partie de cette mesure.
+Un essai radio distinct a eu lieu le 15 décembre 2026 avec deux relais.
+Le script [`verify_air.py`](../../../verify_air.py) redécode les trois
+trames de cet essai et vérifie que chaque tuple RXT reste associé à son
+élément du chemin.
