@@ -1,5 +1,7 @@
 # LACF byte and bit reference
 
+> **This page describes 3.0.0-dev.1.** For dev.2, which changes the CRC coverage, the capability word and the WIDE path rule, see [spec 12 dev.2](../spec/12-lacf-3.0-dev.2.md); where they differ, dev.2 applies.
+
 What every byte and bit in the [frame picture](lacf-3.0-frame-layout.md) means and what it does. This sheet describes **LACF 3.0.0-dev.1** ([spec 12](../spec/12-lacf-3.0-dev-byte-plan.md)), a proposal that is not adopted and needs F4MLV's agreement. Its frame type is `3C FF 03`; the tested 2.0.0 format (`3C FF 02`) is described in [lacf-byte-reference.md](lacf-byte-reference.md) and [spec 11](../spec/11-native-ppm-frame-byte-plan.md) and is unchanged. Where 2.0.0 differs, this sheet says so. A value here can change. The spec is the authority; where this sheet and the spec differ, the spec wins. The bytes of the examples come from the reference code (`tools/hb3`).
 
 **Notation.** Bits are numbered 7 (the most significant) down to 0. Bytes are written in hex (`3C`). `0b` marks binary. "Big endian" means the most significant byte is sent first; the CRC is the one field sent low byte first. A receiver that meets a value marked "dropped" throws the whole frame away and never shows it as text.

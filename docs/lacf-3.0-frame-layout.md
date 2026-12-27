@@ -1,5 +1,7 @@
 # What a LACF 3.0.0-dev.1 frame looks like (proposal, frame type 03)
 
+> **This page describes 3.0.0-dev.1.** For dev.2, which changes the CRC coverage, the capability word and the WIDE path rule, see [spec 12 dev.2](../spec/12-lacf-3.0-dev.2.md); where they differ, dev.2 applies.
+
 This page shows the **proposed LACF 3.0.0-dev.1** ([spec 12](../spec/12-lacf-3.0-dev-byte-plan.md)), a separate frame type, `3C FF 03`. It is not adopted, every change needs F4MLV's agreement, and the format may change. The tested 2.0.0 frame (`3C FF 02`) is unchanged: see [lacf-frame-layout.md](lacf-frame-layout.md) and [spec 11](../spec/11-native-ppm-frame-byte-plan.md). This page shows the layout once as a picture and once as tables, then follows one real packet byte by byte.
 
 ![The fields of a LACF frame, the header and V bytes, the RXT block, and a worked example of 35 bytes, and 44 bytes after one relay hop](img/lacf-3.0-frame-layout.svg)

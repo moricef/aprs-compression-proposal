@@ -422,6 +422,8 @@ def parse_pos(buf, p):
                 if v >> 10 > 999 or (v & 1023) > 999:
                     raise Drop('bad_course')
                 out += b'%03d/%03d' % (v >> 10, v & 1023)
+        if b'\x00' in out:                             # table, symbol and course characters: refused with or without the model
+            raise Drop('nul')
         off, atext = None, b''
         if alt:
             off = buf[p]
@@ -564,6 +566,8 @@ def _wire(d, f):
         raise Drop('truncated')
     if f[p] == 0:
         raise Drop('zero_length')
+    if p + 3 >= end:                                  # L and the CRC with no payload after them
+        raise Drop('truncated')
     return V, cap, f[p], f[p + 1] | f[p + 2] << 8, f[p + 3:end]
 
 
@@ -726,8 +730,12 @@ def _encode(pkt, version, cap=None):
     bp = build_pos(info)
     kind, block, text, model = 2, b'', info, infom
     if bp is not None:
-        pfx, off, atext, _ = parse_pos(bp[0], 0)
-        if rebuild_info(pfx, off, atext, bp[1]) == info:
+        try:
+            pfx, off, atext, _ = parse_pos(bp[0], 0)
+            back = rebuild_info(pfx, off, atext, bp[1])
+        except Drop:                                  # the block cannot hold this position: it goes as content text, as in the C reference
+            back = None
+        if back == info:
             kind, block, text, model = 3, bp[0], bp[1], comm
     L = len(text)
     if L > 255:
