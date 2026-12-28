@@ -2,6 +2,17 @@
 
 LACF (spec 11) uses semantic versions: MAJOR = wire format version (the low six bits of `V`), MINOR = backward-compatible addition, PATCH = wording only. See "Versions" in `spec/11-native-ppm-frame-byte-plan.md`. The current number is in the file `VERSION`.
 
+## Unreleased - 3.0.0-dev.2, 14 to 17 December 2026 (a proposal: not adopted)
+
+Changes from dev.1, described in [spec 12 dev.2](spec/12-lacf-3.0-dev.2.md); vectors are `test/vectors_hb3*_v2.txt`.
+
+1. The CRC also covers the `3C FF 03` prefix, so dev.1 and dev.2 frames reject each other.
+2. Capability word: role 3 bits, one exact model 6 (32 = plain only), SF 3, BW 2, CR 2, power 7 (dBm + 64, 0 = unknown), frequency ID 5, 4 spare.
+3. Trial destination list: `APLRG1`, `APLRT1`.
+4. Non-compliant WIDE paths such as `WIDE1-2` are carried verbatim as text, and are never repeat requests.
+5. A relay starts after the last starred path element, and stops if its own callsign is in the used part.
+6. An asterisk in a source or destination is rejected, including in the escape form.
+
 ## Unreleased - 3.0.0-dev.1, text revised 9 November 2026 after F4MLV's review (wording only; the bytes are unchanged)
 
 F4MLV reviewed PR #3 on 9 November and accepted the architecture of type `3C FF 03` but not yet the draft bytes. This revision changes the text of [spec 12](spec/12-lacf-3.0-dev-byte-plan.md) and the byte reference only: the `03` typo; type `02` returns to his native draft 0, and **LACF 2.0.0 is marked historical** (retired as a type 02 format; spec 11, the byte reference and `README.md` carry a banner; spec, codec, vectors and the `v2.0.0` tag stay as the record, and `VERSION` still names that last tagged release); four capability bytes everywhere; the integrity wording (the CRC over the bytes as sent cannot show that two ends used the same table, and model-number uniqueness is normative); the destination bit is named `r`; the placeholder destination names are withdrawn; the RXT text extension is removed; capability roles 3, 4 and 6 are held back; a relay without the model is limited to two causes with one list of checks and a relay no longer converts `01` to `03`; the capability preset is the frequency ID, without country names, and 144.390 AFSK is removed. Stale comments in `tools/hb3/hb3.h` are corrected, the spec sentence that let a relay apply a path rule to the destination SSID is replaced, and the SNR value 89 is stated as not a measurement (proposed). **Still to do for the next dev tag (these change the bytes or the code):** the `3C FF 03` prefix in the CRC, the capability layout (one exact model with a plain-only value, power with 0 and negative dBm, frequency IDs renumbered), `WIDE1-2` kept as a text element, `*` rejected in a source or destination, the initial destination list, the model-retention policy, the training script fixes, the limits table and the vectors.

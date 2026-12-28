@@ -31,6 +31,15 @@ ok('ambiguous path travels literally but stops here', all(
     H.decode(H.encode(p)) == p and H.relay(H.encode(p)) is None
     for p in (b'N0CALL>APLRG1,N0ABC**,WIDE1-1:>ok', b'N0CALL>APLRG1,WIDE2*2:>ok')))
 
+# a relay without the model refuses what the C reference refuses
+empty = bytes.fromhex('3cff0312805994a62c000901050507')
+nulpos = bytes.fromhex('3cff0313805994a62c000900023ee70d305f2f000105343eaa')
+ok('LACF content with no payload is not relayed without the model', H.relay_passthrough(empty) is None)
+ok('a NUL in the position block is not relayed without the model', H.relay_passthrough(nulpos) is None)
+for p in (b'N0CALL>APLRG1:!9100.00N/07201.75W-hello', b'N0CALL>APLRG1:!4903.50N/18100.00W-'):
+    f = H.encode(p)
+    ok('an out-of-range position goes as content text: ' + p.split(b':', 1)[1].decode(), f is not None and f[3] & 3 == 2 and H.decode(f) == p)
+
 def fix_crc(frame, V=None):
     d = H._parse(frame); v, cap, L, crc, body = H._wire(d, frame); V = v if V is None else V
     c = H.crc_wire(d['header'], V, cap, frame[4:d['path_start']], frame[d['pos_start']:d['pos_end']], L, body)
