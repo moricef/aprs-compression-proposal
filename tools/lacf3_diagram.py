@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws docs/img/lacf-3.0-frame-layout.svg: the layout of a LACF 3.0.0-dev.1 frame (spec 12, frame type 03) and a worked example with real bytes.
+"""Draws docs/img/lacf-3.0-frame-layout.svg: the layout of a LACF 3.0.0-dev.2 frame (spec 12 dev.2, frame type 03) and a worked example with real bytes.
 
     python3 tools/lacf3_diagram.py > docs/img/lacf-3.0-frame-layout.svg
 
@@ -38,11 +38,11 @@ def line(x1, y1, x2, y2, stroke=LINE, sw=1, dash=""):
 
 H = 0
 add(f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-labelledby="t d">')
-add('<title id="t">LACF 3.0.0-dev.1 frame layout</title>')
-add('<desc id="d">The fields of a LACF frame (LoRa APRS Compact Frame, spec 12 draft) and a worked example: a position beacon of 82 bytes as plain text is 35 bytes as a LACF frame and 44 bytes after one relay hop.</desc>')
+add('<title id="t">LACF 3.0.0-dev.2 frame layout</title>')
+add('<desc id="d">The fields of a LACF frame (LoRa APRS Compact Frame, spec 12 dev.2 draft) and a worked example: a position beacon of 82 bytes as plain text is 35 bytes as a LACF frame and 44 bytes after one relay hop.</desc>')
 rect(0, 0, W, 0, "#ffffff", stroke="#ffffff", rx=0)
-text(30, 38, "LACF 3.0.0-dev.1 frame layout (type 03)", 24, "bold")
-text(30, 60, "LoRa APRS Compact Frame 3.0.0-dev.1, frame type 03 (spec 12): a proposal, not adopted. The tested 2.0.0 frame is type 02 (spec 11). Sizes are in bytes.", 13, fill=MUTED)
+text(30, 38, "LACF 3.0.0-dev.2 frame layout (type 03)", 24, "bold")
+text(30, 60, "LoRa APRS Compact Frame 3.0.0-dev.2, frame type 03 (spec 12 dev.2): a proposal, not adopted. dev.1 and dev.2 reject each other. Sizes are in bytes.", 13, fill=MUTED)
 
 # ---------------------------------------------------------------- A. the fields
 text(30, 100, "1. The fields, in the order they are sent", 16, "bold")
@@ -50,7 +50,7 @@ fields = [
     ("Marker", "3 B", "3C FF 03", "marker", 104, ["Says this is a native frame. Other firmware ignores it."]),
     ("Header", "1 B", "bit by bit below", "header", 92, ["Number of path elements, RXT flag, form (LACF or plain), position block."]),
     ("Source", "5 B", "callsign + SSID", "source", 108, ["The sender, packed into 5 bytes; unusual names go as text."]),
-    ("Destination", "1 B", "table code", "dest", 110, ["Which device or software sent it (a fixed list, codes 0 to 125); 1 + 5 B if not listed."]),
+    ("Destination", "1 B", "table code", "dest", 110, ["Which software sent it (trial list: APLRG1, APLRT1); any other is 1 + an address."]),
     ("Path", "1 B each", "or 5 B", "path", 112, ["One byte for WIDE1-1, WIDE2-2 and so on; 5 bytes for a callsign."]),
     ("Position", "9 B", "kinds 1 and 3", "pos", 100, ["Latitude, longitude and symbol, exact (lossless)."]),
     ("Content", "V L CRC + n", "", "vlc", 222, []),
@@ -72,7 +72,7 @@ for name, size, sub, key, w, notes in fields:
             text(px + pw / 2, y0 + 46, sz, 11, fill=MUTED, anchor="middle")
             px += pw
         text(x + w / 2, y0 - 6, "Content field", 13, "bold", anchor="middle")
-        wr = textwrap.wrap("The text of the packet (or the comment after a position), coded by PPM. V = capability flag and model version, L = length, CRC-16 over the bytes as sent.", int(w / 6.1))
+        wr = textwrap.wrap("The text of the packet (or the comment after a position), coded by PPM. V = capability flag and model version, L = length, CRC-16 over the sent bytes, except path and RXT.", int(w / 6.1))
         maxlines = max(maxlines, len(wr))
         for i, s_ in enumerate(wr):
             text(x + w / 2, y0 + bh + 18 + 14 * i, s_, 11, fill=MUTED, anchor="middle")
@@ -114,13 +114,13 @@ for lbl, note in [("RSSI", "signal strength"), ("SNR", "signal to noise"), ("fre
     rect(tx, add_y + 10, 110, 34, C["tuple"]); text(tx + 55, add_y + 32, lbl, 12, "bold", anchor="middle"); text(tx + 55, add_y + 58, note, 11, fill=MUTED, anchor="middle"); tx += 113
 rect(tx + 6, add_y + 10, 150, 34, C["mask"]); text(tx + 81, add_y + 32, "mask", 12, "bold", anchor="middle"); text(tx + 81, add_y + 58, "bit 7 set; bits 0 to 6 name", 11, fill=MUTED, anchor="middle"); text(tx + 81, add_y + 72, "the path elements measured", 11, fill=MUTED, anchor="middle")
 
-# ---------------------------------------------------------------- B2. capability bytes (proposal 3.0.0-dev.1)
+# ---------------------------------------------------------------- B2. capability bytes (proposal 3.0.0-dev.2)
 cap_y = add_y + 112
-text(30, cap_y, "Capability bytes (4 bytes after V, only when V bit 7 is set; 32 bits, bit 31 first, sent about every 8th beacon):", 13, "bold")
+text(30, cap_y, "Capability bytes (4 bytes after V, only when V bit 7 is set; 32 bits, bit 31 first, may be sent at start-up, on changes, then every 1 to 6 hours):", 13, "bold")
 cx = 30
 CU = 31
-for lbl, n_, note in [("role", 3, ["transmit only,", "listens, digi,", "late tiers, iGate"]), ("model", 5, ["0 plain only,", "else newest", "model + 1"]), ("SF", 3, ["SF5 to", "SF12"]), ("BW", 2, ["62.5 to", "500 kHz"]),
-                      ("CR", 2, ["4/5 to", "4/8"]), ("power", 6, ["dBm exactly", "(0 unknown,", "1 to 63)"]), ("preset", 5, ["channel: 433.775,", "439.9125 (UK),", "434.855 (PL), ..."]), ("spare", 6, ["sent as 0"])]:
+for lbl, n_, note in [("role", 3, ["TX only, RX,", "digi, iGate", "and digi"]), ("model", 6, ["0 to 31 exact,", "32 plain only"]), ("SF", 3, ["SF5 to", "SF12"]), ("BW", 2, ["62.5 to", "500 kHz"]),
+                      ("CR", 2, ["4/5 to", "4/8"]), ("power", 7, ["dBm + 64", "(0 unknown)"]), ("freq ID", 5, ["0 none, 1 433.775,", "2 439.9125,", "3 434.855 MHz"]), ("spare", 4, ["sent as 0"])]:
     w_ = CU * n_
     rect(cx, cap_y + 10, w_, 34, C["vlc"]); text(cx + w_ / 2, cap_y + 32, "%s %d" % (lbl, n_), 12, "bold", anchor="middle")
     for k_, ln_ in enumerate(note):
@@ -187,14 +187,14 @@ yend2 = cells(yb2, list(relayed), g2, "After one relay hop: 44 bytes (the conten
 # size bars
 ys = yend2 + 30
 text(30, ys, "Sizes at a glance", 13, "bold")
-bars = [("plain LoRa APRS text frame", 82, "#d9d9d9", "82 B"), ("LACF frame", 35, C["source"], "35 B, 57% smaller for this packet (real packets average about 44%)"),
+bars = [("plain LoRa APRS text frame", 82, "#d9d9d9", "82 B"), ("LACF frame", 35, C["source"], "35 B, 57% smaller for this packet (36.9% in total on 14,495 captured packets)"),
         ("LACF after one relay hop, with the RXT block", 44, C["tuple"], "44 B, against 83 B as text: 47% smaller for this packet")]
 for i, (lbl, n, col, note) in enumerate(bars):
     yy = ys + 14 + i * 30
     rect(30, yy, n * 8, 20, col)
     text(30 + n * 8 + 10, yy + 15, f"{lbl}: {note}", 12)
 text(30, ys + 14 + 3 * 30 + 12, "Colours only group the bytes; every group is also named. Frame bytes come from the reference code (tools/hb3) and a different packet gives different bytes and sizes.", 11.5, fill=MUTED)
-text(30, ys + 14 + 3 * 30 + 30, "Spec: spec/12-lacf-3.0-dev-byte-plan.md (proposal). Developed with Fabrice Morel, F4MLV (moricef): his native LoRa APRS frame with K6ATV's PPM compression.", 11.5, fill=MUTED)
+text(30, ys + 14 + 3 * 30 + 30, "Spec: spec/12-lacf-3.0-dev.2.md (proposal). Developed with Fabrice Morel, F4MLV (moricef): his native LoRa APRS frame with K6ATV's PPM compression.", 11.5, fill=MUTED)
 add("</svg>")
 body = "\n".join(out)
 H = int(MAXY + 24)
